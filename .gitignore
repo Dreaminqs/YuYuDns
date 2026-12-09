@@ -1,0 +1,8 @@
+build/
+setup_output/
+.vs/
+*.user
+*.suo
+*.obj
+*.pdb
+*.ilk
