@@ -341,7 +341,7 @@ void DnsEngine::initProfiles() {
         "AdGuard DNS",
         "Reklam & İzleyici Engelleyici",
         "Ad & Tracker Blocker",
-        "Anime ve video sitelerindeki açılır reklam/izleyici alan adlarını DNS katmanında engeller.",
+        "Web sitelerindeki reklam, açılır pencere ve izleyici alan adlarını DNS katmanında engeller.",
         "Blocks intrusive ad, pop-up, and tracker domains directly at the encrypted DNS layer.",
         "94.140.14.14",
         "94.140.15.15",
@@ -430,11 +430,11 @@ void DnsEngine::loadSettings() {
     m_customDohUrl = s.value("Dns/customDoh", "https://cloudflare-dns.com/dns-query").toString();
 
     m_showLogoInOrb = s.value("General/showLogoInOrb", false).toBool();
-    if (s.value("General/glassRev", 1).toInt() < 3) {
+    if (s.value("General/glassRev", 1).toInt() < 4) {
         s.setValue("General/glassOpacity", 0.62);
-        s.setValue("General/glassRev", 3);
+        s.setValue("General/glassRev", 4);
     }
-    m_glassOpacity = qBound(0.18, s.value("General/glassOpacity", 0.62).toDouble(), 0.94);
+    m_glassOpacity = 0.62;
     const QString savedLogoPath = s.value("General/customLogoPath", "").toString();
     if (!savedLogoPath.isEmpty() && QFileInfo::exists(savedLogoPath)) {
         m_customLogoUrl = QUrl::fromLocalFile(savedLogoPath).toString();
@@ -1024,8 +1024,8 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
             m_uptimeTimer->start();
             m_keepaliveTimer->start();
 
-            setStatus(trMsg("Tam Sistem Kalkan Aktif • Oyunlar, Tarayıcılar ve DNS WARP Üzerinden",
-                            "Full-System Shield Active • Games, Browsers, and DNS via WARP"));
+            setStatus(trMsg("Sistem Tüneli Aktif • Tüm Ağ Trafiği ve DNS Şifreli",
+                            "System Tunnel Active • All Network Traffic & DNS Encrypted"));
             emit connectionStateChanged();
             emit uptimeChanged();
             emit tunnelDetailsChanged();
@@ -1194,11 +1194,11 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
             m_keepaliveTimer->start();
 
             if (m_connectionMode == ModeLocalDohOnly) {
-                setStatus(trMsg("Aktif • Yerel DoH (127.0.0.1:5353) & Yerel WARP Proxy Hazır",
-                                "Active • Local DoH (127.0.0.1:5353) & Local WARP Proxy Ready"));
+                setStatus(trMsg("Aktif • Yerel DoH (127.0.0.1:5353) & Yerel Proxy Hazır",
+                                "Active • Local DoH (127.0.0.1:5353) & Local Proxy Ready"));
             } else {
-                setStatus(trMsg("Kalkan Aktif • Tarayıcılar & DNS Şifreli (EAC Uyumlu)",
-                                "Shield Active • Browsers & DNS Encrypted (EAC-Safe)"));
+                setStatus(trMsg("Kalkan Aktif • Sistem Proxy ve DNS Şifreli",
+                                "Shield Active • System Proxy & DNS Encrypted"));
             }
 
             emit connectionStateChanged();
@@ -1208,8 +1208,8 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
         }
 
         if (!usedHttp2 && attempt >= 2) {
-            setStatus(trMsg("UDP 443 engelli algılandı (Eduroam) → Otomatik TCP 443 HTTP/2 moduna geçiliyor...",
-                            "UDP 443 blocked (Campus network) → Auto-switching to TCP 443 HTTP/2..."));
+            setStatus(trMsg("UDP 443 kısıtlaması algılandı → Otomatik TCP 443 (HTTP/2) moduna geçiliyor...",
+                            "UDP 443 restricted → Switching automatically to TCP 443 (HTTP/2)..."));
             stopUsqueProcess();
             startUsqueFlow(true);
             return;
@@ -1548,7 +1548,7 @@ void DnsEngine::handleLocalDnsPacket() {
 QByteArray DnsEngine::buildDnsWireQuery(const QString &domain, quint16 txId) {
     QString clean = domain.trimmed().toLower();
     clean.remove(QRegularExpression("^https?://"));
-    clean = clean.section('/', 0, 0).section(':', 0, 0);
+    clean = clean.section('/', 0, 0).section('?', 0, 0).section('#', 0, 0).section(':', 0, 0);
     while (clean.endsWith('.')) clean.chop(1);
     if (clean.isEmpty()) clean = "cloudflare.com";
 

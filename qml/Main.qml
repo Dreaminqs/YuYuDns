@@ -35,7 +35,7 @@ ApplicationWindow {
     function modeDescription() {
         var m = dnsEngine.connectionMode;
         if (m === 3) return I18n.t("descFull");
-        if (m === 0) return I18n.t("descEduroam");
+        if (m === 0) return I18n.t("descHttps");
         if (m === 1) return I18n.t("descQuic");
         return I18n.t("descLocal");
     }
@@ -610,7 +610,7 @@ ApplicationWindow {
                             Repeater {
                                 model: [
                                     { modeVal: 3, labelKey: "segFull" },
-                                    { modeVal: 0, labelKey: "segEduroam" },
+                                    { modeVal: 0, labelKey: "segHttps" },
                                     { modeVal: 1, labelKey: "segQuic" },
                                     { modeVal: 2, labelKey: "segLocal" }
                                 ]
@@ -809,13 +809,26 @@ ApplicationWindow {
                                 color: Theme.accent
                             }
 
+                            Text {
+                                visible: dohInput.text.length === 0
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                verticalAlignment: Text.AlignVCenter
+                                text: I18n.t("domainPlaceholder")
+                                color: Theme.textMuted
+                                font.family: Theme.monoFont
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+
                             TextInput {
                                 id: dohInput
                                 anchors.fill: parent
                                 anchors.leftMargin: 14
                                 anchors.rightMargin: 14
                                 verticalAlignment: TextInput.AlignVCenter
-                                text: "turkanime.to"
+                                text: ""
                                 color: Theme.textPrimary
                                 font.family: Theme.monoFont
                                 font.pixelSize: 13
@@ -943,30 +956,10 @@ ApplicationWindow {
                 anchors.rightMargin: 16
                 spacing: 16
 
-                // Green EAC · Eduroam safe indicator
-                Row {
-                    spacing: 8
-                    Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: Theme.accentGreen
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: I18n.t("eacFooter")
-                        color: Theme.accentGreenText
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-
-                // Center Proxy & DoH Ports
+                // Proxy & DoH Ports
                 Text {
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: Text.AlignLeft
                     text: "Proxy " + dnsEngine.localProxyEndpoint + " · DoH " + dnsEngine.localDohEndpoint
                     color: Theme.textSecondary
                     font.family: Theme.monoFont
@@ -1311,33 +1304,6 @@ ApplicationWindow {
                         GlassSwitch {
                             checked: dnsEngine.showLogoInOrb
                             onToggled: function(v) { dnsEngine.showLogoInOrb = v; }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        Text {
-                            text: I18n.t("opacityLabel")
-                            color: Theme.textPrimary
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 13
-                        }
-                        Slider {
-                            id: opacitySlider
-                            Layout.fillWidth: true
-                            from: 0.18
-                            to: 0.94
-                            value: dnsEngine.glassOpacity
-                            onMoved: dnsEngine.glassOpacity = value
-                        }
-                        Text {
-                            text: Math.round(dnsEngine.glassOpacity * 100) + "%"
-                            color: Theme.accent
-                            font.family: Theme.monoFont
-                            font.pixelSize: 12
-                            Layout.preferredWidth: 38
-                            horizontalAlignment: Text.AlignRight
                         }
                     }
 
