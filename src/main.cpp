@@ -115,9 +115,14 @@ int main(int argc, char *argv[]) {
     if (!engine.rootObjects().isEmpty()) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
             enableWindows11AcrylicGlass(reinterpret_cast<HWND>(win->winId()));
+            trayManager.setTargetWindow(win);
+            trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
         }
     }
 #endif
+    QObject::connect(&dnsEngine, &DnsEngine::customLogoChanged, &trayManager, [&]() {
+        trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
+    });
 
     return app.exec();
 }

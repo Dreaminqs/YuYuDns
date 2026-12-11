@@ -1,6 +1,14 @@
 #include "TrayManager.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
+#include <QIcon>
+#include <QImage>
+#include <QMovie>
+#include <QPixmap>
+#include <QUrl>
+#include <QWindow>
+#include <cstring>
 
 #ifdef _WIN32
 #define WM_TRAY_NOTIFY   (WM_USER + 210)
@@ -115,6 +123,10 @@ void TrayManager::hideTrayIcon() {
         DestroyIcon(m_hIcon);
         m_hIcon = nullptr;
     }
+    if (m_hDynamicIcon) {
+        DestroyIcon(m_hDynamicIcon);
+        m_hDynamicIcon = nullptr;
+    }
 #endif
 
     m_isAdded = false;
@@ -123,6 +135,125 @@ void TrayManager::hideTrayIcon() {
 
 void TrayManager::setTunnelConnected(bool connected) {
     m_tunnelConnected = connected;
+}
+
+void TrayManager::setTargetWindow(QWindow *window) {
+    m_targetWindow = window;
+}
+
+#ifdef _WIN32
+static HICON createAlphaHIconFromImage(const QImage &img, int targetSize) {
+    if (img.isNull() || targetSize <= 0) return nullptr;
+    QImage scaled = img.scaled(targetSize, targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        .convertToFormat(QImage::Format_ARGB32);
+
+    QImage canvas(targetSize, targetSize, QImage::Format_ARGB32);
+    canvas.fill(Qt::transparent);
+    {
+        const int ox = (targetSize - scaled.width()) / 2;
+        const int oy = (targetSize - scaled.height()) / 2;
+        for (int y = 0; y < scaled.height(); ++y) {
+            std::memcpy(canvas.scanLine(oy + y) + ox * 4, scaled.constScanLine(y), static_cast<size_t>(scaled.width()) * 4);
+        }
+    }
+
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(BITMAPV5HEADER);
+    bi.bV5Width = targetSize;
+    bi.bV5Height = -targetSize; // top-down
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask   = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask  = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    void *lpBits = nullptr;
+    HDC hdc = GetDC(nullptr);
+    HBITMAP hColor = CreateDIBSection(hdc, reinterpret_cast<BITMAPINFO *>(&bi), DIB_RGB_COLORS, &lpBits, nullptr, 0);
+    ReleaseDC(nullptr, hdc);
+    if (!hColor || !lpBits) {
+        if (hColor) DeleteObject(hColor);
+        return nullptr;
+    }
+
+    std::memcpy(lpBits, canvas.constBits(), static_cast<size_t>(targetSize) * static_cast<size_t>(targetSize) * 4);
+    HBITMAP hMask = CreateBitmap(targetSize, targetSize, 1, 1, nullptr);
+
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmMask = hMask;
+    ii.hbmColor = hColor;
+    HICON hIcon = CreateIconIndirect(&ii);
+
+    DeleteObject(hColor);
+    if (hMask) DeleteObject(hMask);
+    return hIcon;
+}
+#endif
+
+void TrayManager::setCustomIconSource(const QString &localUrlOrPath) {
+    if (m_iconMovie) {
+        m_iconMovie->stop();
+        m_iconMovie->deleteLater();
+        m_iconMovie = nullptr;
+    }
+
+    QString localPath = localUrlOrPath.trimmed();
+    if (localPath.startsWith("file:", Qt::CaseInsensitive)) {
+        localPath = QUrl(localPath).toLocalFile();
+    }
+
+    auto applyImageFrame = [this](const QImage &frame) {
+        if (frame.isNull()) return;
+        if (m_targetWindow) {
+            m_targetWindow->setIcon(QIcon(QPixmap::fromImage(frame)));
+        }
+#ifdef _WIN32
+        if (m_isAdded && m_hwndMsg) {
+            int cx = GetSystemMetrics(SM_CXSMICON);
+            if (cx <= 0) cx = 16;
+            HICON hNew = createAlphaHIconFromImage(frame, cx);
+            if (hNew) {
+                NOTIFYICONDATAW nid = {sizeof(NOTIFYICONDATAW)};
+                nid.hWnd = m_hwndMsg;
+                nid.uID = 1;
+                nid.uFlags = NIF_ICON;
+                nid.hIcon = hNew;
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+                if (m_hDynamicIcon) {
+                    DestroyIcon(m_hDynamicIcon);
+                }
+                m_hDynamicIcon = hNew;
+            }
+        }
+#endif
+    };
+
+    if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
+        QImage defImg(":/qt/qml/YuYuDNS/assets/logo.png");
+        applyImageFrame(defImg);
+        return;
+    }
+
+    if (localPath.endsWith(".gif", Qt::CaseInsensitive)) {
+        m_iconMovie = new QMovie(localPath, QByteArray(), this);
+        if (m_iconMovie->isValid() && m_iconMovie->frameCount() != 1) {
+            connect(m_iconMovie, &QMovie::frameChanged, this, [this, applyImageFrame](int) {
+                if (m_iconMovie) {
+                    applyImageFrame(m_iconMovie->currentImage());
+                }
+            });
+            m_iconMovie->start();
+            applyImageFrame(m_iconMovie->currentImage());
+            return;
+        }
+        m_iconMovie->deleteLater();
+        m_iconMovie = nullptr;
+    }
+
+    applyImageFrame(QImage(localPath));
 }
 
 void TrayManager::updateToolTip(const QString &tip) {

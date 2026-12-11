@@ -211,8 +211,8 @@ ApplicationWindow {
                 spacing: 10
 
                 Item {
-                    width: 20
-                    height: 20
+                    width: 22
+                    height: 22
                     anchors.verticalCenter: parent.verticalCenter
 
                     AnimatedImage {
@@ -225,29 +225,12 @@ ApplicationWindow {
                         smooth: true
                     }
 
-                    Canvas {
-                        anchors.centerIn: parent
-                        width: 18
-                        height: 18
+                    Image {
+                        anchors.fill: parent
                         visible: dnsEngine.customLogoUrl === ""
-                        onPaint: {
-                            var ctx = getContext("2d");
-                            ctx.reset();
-                            ctx.fillStyle = "#0f3a52";
-                            ctx.strokeStyle = "#4cc2ff";
-                            ctx.lineWidth = 1.6;
-                            ctx.lineJoin = "round";
-                            ctx.beginPath();
-                            ctx.moveTo(9, 1.8);
-                            ctx.lineTo(15.6, 4.3);
-                            ctx.lineTo(15.6, 9.0);
-                            ctx.bezierCurveTo(15.6, 13.0, 12.8, 15.6, 9, 16.5);
-                            ctx.bezierCurveTo(5.2, 15.6, 2.4, 13.0, 2.4, 9.0);
-                            ctx.lineTo(2.4, 4.3);
-                            ctx.closePath();
-                            ctx.fill();
-                            ctx.stroke();
-                        }
+                        source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
                     }
                 }
 
@@ -438,11 +421,21 @@ ApplicationWindow {
 
                             AnimatedImage {
                                 anchors.centerIn: parent
-                                width: 78
-                                height: 78
-                                visible: dnsEngine.customLogoUrl !== "" && dnsEngine.showLogoInOrb
+                                width: 82
+                                height: 82
+                                visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl !== ""
                                 source: dnsEngine.customLogoUrl
                                 playing: visible && window.visible
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 82
+                                height: 82
+                                visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl === ""
+                                source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                             }
@@ -451,7 +444,7 @@ ApplicationWindow {
                                 width: 46
                                 height: 46
                                 anchors.centerIn: parent
-                                visible: !(dnsEngine.customLogoUrl !== "" && dnsEngine.showLogoInOrb)
+                                visible: !dnsEngine.showLogoInOrb
                                 property color strokeCol: dnsEngine.connected
                                                           ? Theme.accentGreen
                                                           : (dnsEngine.connecting ? Theme.accentAmber : Theme.accent)
