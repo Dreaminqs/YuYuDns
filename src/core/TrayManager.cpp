@@ -356,7 +356,7 @@ void TrayManager::setCustomIconSource(const QString &localUrlOrPath) {
 
     auto applyImageFrame = [this](const QImage &frame) {
         if (frame.isNull()) return;
-        if (m_targetWindow) {
+        if (m_targetWindow && m_targetWindow->isVisible() && m_targetWindow->visibility() != QWindow::Minimized) {
             m_targetWindow->setIcon(QIcon(QPixmap::fromImage(frame)));
         }
 #ifdef _WIN32

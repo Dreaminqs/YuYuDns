@@ -78,10 +78,12 @@ target_link_libraries(YuYuDNS PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(YuYuDNS PRIVATE /utf-8 /Oi /Ot /GF /Gy)
+    target_compile_options(YuYuDNS PRIVATE
+        /utf-8
+        $<$<CONFIG:Release>:/O2 /Ob2 /Oi /Ot /GL /GF /Gy /Gw>
+    )
     target_link_options(YuYuDNS PRIVATE
-        /OPT:REF
-        /OPT:ICF
+        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
         /MANIFEST:EMBED
         "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
     )

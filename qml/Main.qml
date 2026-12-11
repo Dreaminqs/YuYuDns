@@ -17,6 +17,9 @@ ApplicationWindow {
     property bool forceQuitting: false
     property bool showDnsModal: false
     property bool showToolsModal: false
+    readonly property bool activelyVisible: window.visible
+                                            && window.visibility !== Window.Minimized
+                                            && window.visibility !== Window.Hidden
 
     function currentProfile() {
         var list = dnsEngine.dnsProfiles;
@@ -210,7 +213,7 @@ ApplicationWindow {
                         anchors.margins: 2
                         visible: dnsEngine.customLogoUrl !== ""
                         source: dnsEngine.customLogoUrl
-                        playing: visible && window.visible
+                        playing: visible && window.activelyVisible
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                     }
@@ -374,7 +377,7 @@ ApplicationWindow {
                             onIsWaitChanged: requestPaint()
 
                             RotationAnimator on rotation {
-                                running: dnsEngine.connecting
+                                running: dnsEngine.connecting && window.activelyVisible
                                 loops: Animation.Infinite
                                 from: 0
                                 to: 360
@@ -434,7 +437,7 @@ ApplicationWindow {
                                 height: 82
                                 visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl !== ""
                                 source: dnsEngine.customLogoUrl
-                                playing: visible && window.visible
+                                playing: visible && window.activelyVisible
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                             }

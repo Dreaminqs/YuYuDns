@@ -295,6 +295,14 @@ int main(int argc, char *argv[]) {
 
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
+
+            // Release unused QML & GPU staging resources whenever minimized or hidden to system tray
+            QObject::connect(win, &QWindow::visibilityChanged, &engine, [win, &engine](QWindow::Visibility v) {
+                if (v == QWindow::Minimized || v == QWindow::Hidden) {
+                    win->releaseResources();
+                    engine.trimComponentCache();
+                }
+            });
         }
     }
 #endif

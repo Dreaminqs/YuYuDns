@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QUdpSocket>
 #include <QHostAddress>
@@ -274,4 +275,11 @@ private:
     QUdpSocket *m_dohUdpSocket = nullptr;
     bool m_localDohActive = false;
     QNetworkAccessManager *m_dohNam = nullptr;
+    QNetworkAccessManager *m_pingNam = nullptr;
+
+    struct DnsCacheEntry {
+        QByteArray response;
+        qint64 expiresAtMs = 0;
+    };
+    QHash<QByteArray, DnsCacheEntry> m_dnsCache;
 };

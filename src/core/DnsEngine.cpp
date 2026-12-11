@@ -202,6 +202,7 @@ static void applyWinInetPerConnectionProxy(bool enable, const QString &proxyServ
 DnsEngine::DnsEngine(QObject *parent)
     : QObject(parent)
     , m_dohNam(new QNetworkAccessManager(this))
+    , m_pingNam(new QNetworkAccessManager(this))
 {
     initProfiles();
     recoverDirtyNetworkIfNeeded();
@@ -634,6 +635,9 @@ void DnsEngine::disconnectTunnel() {
     m_activeProtocolLabel = trMsg("Beklemede", "Standby");
 
     m_dohNam->setProxy(QNetworkProxy::NoProxy);
+    m_pingNam->setProxy(QNetworkProxy::NoProxy);
+    m_pingNam->clearConnectionCache();
+    m_dnsCache.clear();
 
     setStatus(trMsg("Kalkan Kapatıldı • Ağ Ayarları Normale Döndü",
                     "Shield Disconnected • Network Settings Restored"));
@@ -1016,6 +1020,9 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
             m_currentLatencyMs = static_cast<int>(elapsed);
             m_activeProtocolLabel = "WinTun • MASQUE HTTP/2 (TCP 443) • Tam Sistem";
             m_dohNam->setProxy(QNetworkProxy::NoProxy);
+            m_pingNam->setProxy(QNetworkProxy::NoProxy);
+            m_pingNam->clearConnectionCache();
+            m_dnsCache.clear();
 
             m_connecting = false;
             m_connected = true;
@@ -1030,6 +1037,7 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
             emit uptimeChanged();
             emit tunnelDetailsChanged();
             QTimer::singleShot(300, this, &DnsEngine::refreshSystemAdapterInfo);
+            QTimer::singleShot(1200, this, &DnsEngine::refreshPing);
             return;
         }
 
@@ -1180,7 +1188,11 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
                                         ? QString("MASQUE • HTTP/2 TLS (TCP 443)")
                                         : QString("MASQUE • HTTP/3 QUIC (UDP 443)");
 
-            m_dohNam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
+            const QNetworkProxy tunProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort));
+            m_dohNam->setProxy(tunProxy);
+            m_pingNam->setProxy(tunProxy);
+            m_pingNam->clearConnectionCache();
+            m_dnsCache.clear();
 
             if (m_connectionMode != ModeLocalDohOnly) {
                 applyWindowsSystemProxy(true);
@@ -1204,6 +1216,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
             emit connectionStateChanged();
             emit uptimeChanged();
             emit tunnelDetailsChanged();
+            QTimer::singleShot(1200, this, &DnsEngine::refreshPing);
             return;
         }
 
@@ -1253,18 +1266,16 @@ void DnsEngine::stopUsqueProcess() {
 }
 
 void DnsEngine::refreshPing() {
-    auto *nam = new QNetworkAccessManager(this);
-    if (m_connected && m_connectionMode != ModeFullSystemTun) {
-        nam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
-    }
+    if (!m_pingNam) return;
 
     QNetworkRequest req(QUrl("https://cp.cloudflare.com/generate_204"));
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     auto *timer = new QElapsedTimer();
     timer->start();
 
-    QNetworkReply *reply = nam->get(req);
+    QNetworkReply *reply = m_pingNam->get(req);
     reply->ignoreSslErrors();
 
     QTimer *timeout = new QTimer(reply);
@@ -1274,16 +1285,15 @@ void DnsEngine::refreshPing() {
     });
     timeout->start(6000);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, timer]() {
         const qint64 ms = timer->elapsed();
         delete timer;
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() == QNetworkReply::NoError && (code == 204 || code == 200)) {
-            m_currentLatencyMs = static_cast<int>(ms);
+            m_currentLatencyMs = qMax(1, static_cast<int>(ms));
             emit tunnelDetailsChanged();
         }
         reply->deleteLater();
-        nam->deleteLater();
     });
 }
 
@@ -1376,6 +1386,7 @@ void DnsEngine::selectDnsProfile(int index) {
     if (m_selectedProfileIndex == index) return;
 
     m_selectedProfileIndex = index;
+    m_dnsCache.clear();
     saveSettings();
     emit dnsProfilesChanged();
 
@@ -1399,6 +1410,7 @@ void DnsEngine::saveCustomDns(const QString &primaryIp, const QString &secondary
     }
 
     m_selectedProfileIndex = m_profiles.size() - 1;
+    m_dnsCache.clear();
     saveSettings();
     emit customDnsChanged();
     emit dnsProfilesChanged();
@@ -1508,6 +1520,53 @@ void DnsEngine::stopLocalDohServer() {
     }
 }
 
+static int skipDnsWireNameForTtl(const QByteArray &pkt, int offset) {
+    int pos = offset;
+    int jumps = 0;
+    while (pos < pkt.size() && jumps < 32) {
+        const quint8 len = static_cast<quint8>(pkt.at(pos));
+        if (len == 0) return pos + 1;
+        if ((len & 0xC0) == 0xC0) return (pos + 2 <= pkt.size()) ? (pos + 2) : -1;
+        pos += 1 + len;
+        ++jumps;
+    }
+    return -1;
+}
+
+static qint64 extractClampedDnsTtlSec(const QByteArray &pkt) {
+    if (pkt.size() < 12) return 90;
+    const quint16 qdCount = (static_cast<quint8>(pkt[4]) << 8) | static_cast<quint8>(pkt[5]);
+    const quint16 anCount = (static_cast<quint8>(pkt[6]) << 8) | static_cast<quint8>(pkt[7]);
+    if (anCount == 0) return 30;
+
+    int pos = 12;
+    for (quint16 q = 0; q < qdCount; ++q) {
+        pos = skipDnsWireNameForTtl(pkt, pos);
+        if (pos < 0 || pos + 4 > pkt.size()) return 90;
+        pos += 4;
+    }
+
+    quint32 minTtl = 300;
+    bool foundAny = false;
+    for (quint16 a = 0; a < anCount; ++a) {
+        pos = skipDnsWireNameForTtl(pkt, pos);
+        if (pos < 0 || pos + 10 > pkt.size()) break;
+        const quint32 ttl = (static_cast<quint32>(static_cast<quint8>(pkt[pos + 4])) << 24)
+                          | (static_cast<quint32>(static_cast<quint8>(pkt[pos + 5])) << 16)
+                          | (static_cast<quint32>(static_cast<quint8>(pkt[pos + 6])) << 8)
+                          |  static_cast<quint32>(static_cast<quint8>(pkt[pos + 7]));
+        const quint16 rdLen = (static_cast<quint8>(pkt[pos + 8]) << 8) | static_cast<quint8>(pkt[pos + 9]);
+        pos += 10 + rdLen;
+        if (pos > pkt.size()) break;
+        if (!foundAny || ttl < minTtl) {
+            minTtl = ttl;
+            foundAny = true;
+        }
+    }
+    if (!foundAny) return 90;
+    return qBound(qint64(30), static_cast<qint64>(minTtl), qint64(300));
+}
+
 void DnsEngine::handleLocalDnsPacket() {
     if (!m_dohUdpSocket) return;
 
@@ -1518,12 +1577,31 @@ void DnsEngine::handleLocalDnsPacket() {
 
         const QHostAddress senderAddr = dgram.senderAddress();
         const quint16 senderPort = static_cast<quint16>(dgram.senderPort());
+        const bool isStandardQuery = ((static_cast<quint8>(payload[2]) & 0xF8) == 0);
+        const QByteArray cacheKey = isStandardQuery ? payload.mid(2) : QByteArray();
+
+        if (!cacheKey.isEmpty()) {
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            auto it = m_dnsCache.find(cacheKey);
+            if (it != m_dnsCache.end()) {
+                if (nowMs < it->expiresAtMs && it->response.size() >= 12) {
+                    QByteArray cachedResp = it->response;
+                    cachedResp[0] = payload[0];
+                    cachedResp[1] = payload[1];
+                    m_dohUdpSocket->writeDatagram(cachedResp, senderAddr, senderPort);
+                    continue;
+                }
+                m_dnsCache.erase(it);
+            }
+        }
+
         const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
 
         QNetworkRequest req((QUrl(prof.dohUrl)));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
         req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
+        req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QNetworkReply *reply = m_dohNam->post(req, payload);
         reply->ignoreSslErrors();
@@ -1535,10 +1613,28 @@ void DnsEngine::handleLocalDnsPacket() {
         });
         timeout->start(4000);
 
-        connect(reply, &QNetworkReply::finished, this, [this, reply, senderAddr, senderPort]() {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, senderAddr, senderPort, cacheKey]() {
             const QByteArray resp = reply->readAll();
-            if (reply->error() == QNetworkReply::NoError && resp.size() >= 12 && m_dohUdpSocket) {
+            const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error() == QNetworkReply::NoError && httpStatus == 200 && resp.size() >= 12 && m_dohUdpSocket) {
                 m_dohUdpSocket->writeDatagram(resp, senderAddr, senderPort);
+
+                const quint8 rcode = static_cast<quint8>(resp[3]) & 0x0F;
+                const bool hasAnswers = (resp[6] != 0 || resp[7] != 0);
+                if (!cacheKey.isEmpty() && rcode == 0 && hasAnswers) {
+                    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+                    if (m_dnsCache.size() >= 512) {
+                        for (auto it = m_dnsCache.begin(); it != m_dnsCache.end(); ) {
+                            if (nowMs >= it->expiresAtMs) it = m_dnsCache.erase(it);
+                            else ++it;
+                        }
+                        if (m_dnsCache.size() >= 512) {
+                            m_dnsCache.clear();
+                        }
+                    }
+                    const qint64 ttlSec = extractClampedDnsTtlSec(resp);
+                    m_dnsCache.insert(cacheKey, DnsCacheEntry{resp, nowMs + ttlSec * 1000});
+                }
             }
             reply->deleteLater();
         });
@@ -1765,6 +1861,7 @@ void DnsEngine::resetSystemAdapterDns() {
 }
 
 void DnsEngine::flushDnsCache() {
+    m_dnsCache.clear();
     auto *proc = new QProcess(this);
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, proc](int exitCode, QProcess::ExitStatus) {
