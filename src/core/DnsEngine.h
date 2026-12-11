@@ -254,7 +254,7 @@ private:
 
     QString m_customLogoUrl;
     bool m_showLogoInOrb = false;
-    double m_glassOpacity = 0.28;
+    double m_glassOpacity = 0.62;
 
     int m_sessionCounter = 0;
     bool m_verifying = false;

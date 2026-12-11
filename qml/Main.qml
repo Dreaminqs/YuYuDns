@@ -173,7 +173,7 @@ ApplicationWindow {
         id: glassFrame
         anchors.fill: parent
         radius: 10
-        color: Qt.rgba(22/255, 24/255, 32/255, dnsEngine.glassOpacity)
+        color: Qt.rgba(26/255, 28/255, 36/255, dnsEngine.glassOpacity)
         border.color: Theme.windowBorder
         border.width: 1
         clip: true
@@ -1326,8 +1326,8 @@ ApplicationWindow {
                         Slider {
                             id: opacitySlider
                             Layout.fillWidth: true
-                            from: 0.05
-                            to: 0.85
+                            from: 0.18
+                            to: 0.94
                             value: dnsEngine.glassOpacity
                             onMoved: dnsEngine.glassOpacity = value
                         }

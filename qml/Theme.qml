@@ -4,12 +4,12 @@ import QtQuick
 QtObject {
     id: root
 
-    // Translucent Glass Palette matching yuyudns-seffaf.html (much lighter see-through defaults)
-    readonly property color windowGlass:     Qt.rgba(22/255, 24/255, 32/255, 0.28)
-    readonly property color windowBorder:    Qt.rgba(1, 1, 1, 0.16)
-    readonly property color barBg:           Qt.rgba(10/255, 11/255, 16/255, 0.22)
-    readonly property color panelGlass:      Qt.rgba(1, 1, 1, 0.045)
-    readonly property color panelBorder:     Qt.rgba(1, 1, 1, 0.12)
+    // Balanced Frosted Acrylic Glass Palette matching yuyudns-seffaf.html
+    readonly property color windowGlass:     Qt.rgba(26/255, 28/255, 36/255, 0.52)
+    readonly property color windowBorder:    Qt.rgba(1, 1, 1, 0.18)
+    readonly property color barBg:           Qt.rgba(10/255, 11/255, 16/255, 0.42)
+    readonly property color panelGlass:      Qt.rgba(1, 1, 1, 0.075)
+    readonly property color panelBorder:     Qt.rgba(1, 1, 1, 0.14)
 
     readonly property color btnBg:           Qt.rgba(1, 1, 1, 0.09)
     readonly property color btnHover:        Qt.rgba(1, 1, 1, 0.16)

@@ -21,24 +21,51 @@ static BOOL WINAPI consoleCtrlHandler(DWORD) {
     return FALSE;
 }
 
-static void enableWindows11AcrylicGlass(HWND hwnd) {
+struct ACCENT_POLICY {
+    int AccentState;
+    int AccentFlags;
+    DWORD GradientColor; // AABBGGRR
+    int AnimationId;
+};
+
+struct WINDOWCOMPOSITIONATTRIBDATA {
+    int Attrib;
+    PVOID pvData;
+    SIZE_T cbData;
+};
+
+using SetWindowCompositionAttributeFn = BOOL(WINAPI *)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
+
+static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01) {
     if (!hwnd) return;
 
     BOOL useDark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
 
-    // Rounded Windows 11 corners + native DWM shadow
     int cornerPref = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
-    // Extend DWM glass frame into client area for true per-pixel alpha transparency without heavy dark backdrop tint
-    MARGINS margins = {-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (!hUser32) return;
+    auto setWca = reinterpret_cast<SetWindowCompositionAttributeFn>(
+        GetProcAddress(hUser32, "SetWindowCompositionAttribute"));
+    if (!setWca) return;
 
-    DWM_BLURBEHIND bb{};
-    bb.dwFlags = DWM_BB_ENABLE;
-    bb.fEnable = TRUE;
-    DwmEnableBlurBehindWindow(hwnd, &bb);
+    // Frosted Gaussian Acrylic blur (ACCENT_ENABLE_ACRYLICBLURBEHIND = 4) blurs sharp background text smoothly
+    int alphaByte = static_cast<int>(opacity01 * 210.0);
+    if (alphaByte < 45) alphaByte = 45;
+    if (alphaByte > 238) alphaByte = 238;
+
+    ACCENT_POLICY accent{};
+    accent.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
+    accent.AccentFlags = 2;
+    accent.GradientColor = (static_cast<DWORD>(alphaByte) << 24) | 0x00241D1B; // ABGR dark charcoal
+
+    WINDOWCOMPOSITIONATTRIBDATA data{};
+    data.Attrib = 19; // WCA_ACCENT_POLICY
+    data.pvData = &accent;
+    data.cbData = sizeof(accent);
+    setWca(hwnd, &data);
 }
 #endif
 
@@ -113,13 +140,20 @@ int main(int argc, char *argv[]) {
     engine.loadFromModule("YuYuDNS", "Main");
 
 #ifdef _WIN32
+    HWND mainHwnd = nullptr;
     if (!engine.rootObjects().isEmpty()) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
-            enableWindows11AcrylicGlass(reinterpret_cast<HWND>(win->winId()));
+            mainHwnd = reinterpret_cast<HWND>(win->winId());
+            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity());
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
         }
     }
+    QObject::connect(&dnsEngine, &DnsEngine::glassOpacityChanged, &app, [&dnsEngine, mainHwnd]() {
+        if (mainHwnd) {
+            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity());
+        }
+    });
 #endif
     QObject::connect(&dnsEngine, &DnsEngine::customLogoChanged, &trayManager, [&]() {
         trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
