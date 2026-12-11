@@ -173,7 +173,7 @@ ApplicationWindow {
         id: glassFrame
         anchors.fill: parent
         radius: 10
-        color: Theme.windowGlass
+        color: Qt.rgba(22/255, 24/255, 32/255, dnsEngine.glassOpacity)
         border.color: Theme.windowBorder
         border.width: 1
         clip: true
@@ -1311,6 +1311,33 @@ ApplicationWindow {
                         GlassSwitch {
                             checked: dnsEngine.showLogoInOrb
                             onToggled: function(v) { dnsEngine.showLogoInOrb = v; }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Text {
+                            text: I18n.t("opacityLabel")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+                        Slider {
+                            id: opacitySlider
+                            Layout.fillWidth: true
+                            from: 0.05
+                            to: 0.85
+                            value: dnsEngine.glassOpacity
+                            onMoved: dnsEngine.glassOpacity = value
+                        }
+                        Text {
+                            text: Math.round(dnsEngine.glassOpacity * 100) + "%"
+                            color: Theme.accent
+                            font.family: Theme.monoFont
+                            font.pixelSize: 12
+                            Layout.preferredWidth: 38
+                            horizontalAlignment: Text.AlignRight
                         }
                     }
 

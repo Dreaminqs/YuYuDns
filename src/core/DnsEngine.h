@@ -70,6 +70,7 @@ class DnsEngine : public QObject {
 
     Q_PROPERTY(QString customLogoUrl READ customLogoUrl NOTIFY customLogoChanged)
     Q_PROPERTY(bool showLogoInOrb READ showLogoInOrb WRITE setShowLogoInOrb NOTIFY customLogoChanged)
+    Q_PROPERTY(double glassOpacity READ glassOpacity WRITE setGlassOpacity NOTIFY glassOpacityChanged)
 
 public:
     enum ConnectionMode {
@@ -135,6 +136,8 @@ public:
     QString customLogoUrl() const { return m_customLogoUrl; }
     bool showLogoInOrb() const { return m_showLogoInOrb; }
     void setShowLogoInOrb(bool show);
+    double glassOpacity() const { return m_glassOpacity; }
+    void setGlassOpacity(double val);
 
     Q_INVOKABLE void toggleConnection();
     Q_INVOKABLE void connectTunnel();
@@ -174,6 +177,7 @@ signals:
     void systemActionChanged();
     void dohTestChanged();
     void customLogoChanged();
+    void glassOpacityChanged();
 
 private:
     void initProfiles();
@@ -250,6 +254,7 @@ private:
 
     QString m_customLogoUrl;
     bool m_showLogoInOrb = false;
+    double m_glassOpacity = 0.28;
 
     int m_sessionCounter = 0;
     bool m_verifying = false;

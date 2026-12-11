@@ -31,13 +31,14 @@ static void enableWindows11AcrylicGlass(HWND hwnd) {
     int cornerPref = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
-    // Extend glass frame into client area for translucent QQuickWindow
+    // Extend DWM glass frame into client area for true per-pixel alpha transparency without heavy dark backdrop tint
     MARGINS margins = {-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-    // Windows 11 native Acrylic translucent backdrop (DWMSBT_TRANSIENTWINDOW = 3)
-    int backdropType = 3;
-    DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &backdropType, sizeof(backdropType));
+    DWM_BLURBEHIND bb{};
+    bb.dwFlags = DWM_BB_ENABLE;
+    bb.fEnable = TRUE;
+    DwmEnableBlurBehindWindow(hwnd, &bb);
 }
 #endif
 

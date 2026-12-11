@@ -430,6 +430,7 @@ void DnsEngine::loadSettings() {
     m_customDohUrl = s.value("Dns/customDoh", "https://cloudflare-dns.com/dns-query").toString();
 
     m_showLogoInOrb = s.value("General/showLogoInOrb", false).toBool();
+    m_glassOpacity = qBound(0.05, s.value("General/glassOpacity", 0.28).toDouble(), 0.92);
     const QString savedLogoPath = s.value("General/customLogoPath", "").toString();
     if (!savedLogoPath.isEmpty() && QFileInfo::exists(savedLogoPath)) {
         m_customLogoUrl = QUrl::fromLocalFile(savedLogoPath).toString();
@@ -460,6 +461,7 @@ void DnsEngine::saveSettings() {
     s.setValue("Dns/customSecondary", m_customSecondaryIp);
     s.setValue("Dns/customDoh", m_customDohUrl);
     s.setValue("General/showLogoInOrb", m_showLogoInOrb);
+    s.setValue("General/glassOpacity", m_glassOpacity);
     s.sync();
 }
 
@@ -1810,6 +1812,14 @@ void DnsEngine::setShowLogoInOrb(bool show) {
     m_showLogoInOrb = show;
     saveSettings();
     emit customLogoChanged();
+}
+
+void DnsEngine::setGlassOpacity(double val) {
+    const double clamped = qBound(0.05, val, 0.92);
+    if (qFuzzyCompare(m_glassOpacity, clamped)) return;
+    m_glassOpacity = clamped;
+    saveSettings();
+    emit glassOpacityChanged();
 }
 
 void DnsEngine::chooseCustomLogo() {
