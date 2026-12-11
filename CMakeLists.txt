@@ -48,6 +48,7 @@ qt_add_qml_module(YuYuDNS
     VERSION 1.0
     RESOURCES
         assets/logo.png
+        assets/header_logo.png
     QML_FILES
         qml/Main.qml
         qml/Theme.qml

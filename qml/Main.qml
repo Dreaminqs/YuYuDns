@@ -59,9 +59,7 @@ ApplicationWindow {
     Connections {
         target: trayManager
         function onRequestRestoreWindow() {
-            window.show();
-            window.raise();
-            window.requestActivate();
+            trayManager.restoreTargetWindow();
         }
         function onRequestQuit() {
             window.forceQuitting = true;
@@ -172,52 +170,76 @@ ApplicationWindow {
     Rectangle {
         id: glassFrame
         anchors.fill: parent
-        radius: 10
+        radius: trayManager.windowMaximized ? 0 : 10
         color: Qt.rgba(26/255, 28/255, 36/255, dnsEngine.glassOpacity)
         border.color: Theme.windowBorder
-        border.width: 1
+        border.width: trayManager.windowMaximized ? 0 : 1
         clip: true
 
         // ───────────────────────────────────────────────────────────────────
-        // 1. Top Title Bar (40px)
+        // 1. Top Title Bar (48px)
         // ───────────────────────────────────────────────────────────────────
         Rectangle {
             id: topBar
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 40
+            height: 48
             color: Theme.barBg
 
+            // Drag & Double-Click Maximize Area (does not overlap window buttons)
             MouseArea {
-                anchors.fill: parent
+                id: titleDragArea
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: winControlsRow.left
                 acceptedButtons: Qt.LeftButton
+                property real pressX: 0
+                property real pressY: 0
+                property bool dragStarted: false
+
                 onPressed: function(mouse) {
-                    if (mouse.button === Qt.LeftButton) {
+                    pressX = mouse.x;
+                    pressY = mouse.y;
+                    dragStarted = false;
+                }
+                onPositionChanged: function(mouse) {
+                    if (!pressed || dragStarted) return;
+                    if (Math.abs(mouse.x - pressX) > 5 || Math.abs(mouse.y - pressY) > 5) {
+                        dragStarted = true;
+                        if (trayManager.windowMaximized) {
+                            trayManager.toggleMaximizeWindow();
+                        }
                         window.startSystemMove();
                     }
                 }
                 onDoubleClicked: {
-                    if (window.visibility === Window.Maximized) window.showNormal();
-                    else window.showMaximized();
+                    trayManager.toggleMaximizeWindow();
                 }
             }
 
-            // Left Brand Logo (.GIF / .PNG / Shield SVG) + Title
+            // Left Brand Logo Badge (36x36 Frosted Avatar Pill) + Title
             Row {
                 anchors.left: parent.left
                 anchors.leftMargin: 14
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
+                spacing: 11
 
-                Item {
-                    width: 22
-                    height: 22
+                Rectangle {
+                    width: 36
+                    height: 36
+                    radius: 10
                     anchors.verticalCenter: parent.verticalCenter
+                    color: Qt.rgba(1, 1, 1, 0.13)
+                    border.width: 1
+                    border.color: Qt.rgba(76/255, 194/255, 255/255, 0.34)
+                    clip: true
 
                     AnimatedImage {
                         id: headerGifLogo
                         anchors.fill: parent
+                        anchors.margins: 2
                         visible: dnsEngine.customLogoUrl !== ""
                         source: dnsEngine.customLogoUrl
                         playing: visible && window.visible
@@ -227,36 +249,41 @@ ApplicationWindow {
 
                     Image {
                         anchors.fill: parent
+                        anchors.margins: 2
                         visible: dnsEngine.customLogoUrl === ""
-                        source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
+                        source: "qrc:/qt/qml/YuYuDNS/assets/header_logo.png"
+                        sourceSize: Qt.size(128, 128)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
+                        mipmap: true
                     }
                 }
 
                 Text {
                     text: "YuYuDNS"
-                    color: "#c4c6cd"
-                    font.pixelSize: 12
+                    color: "#eef0f6"
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                     font.family: Theme.fontFamily
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
 
-            // Right Window Controls (46x40)
+            // Right Window Controls (48x48)
             Row {
+                id: winControlsRow
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
                 // Minimize
                 Rectangle {
-                    width: 46
-                    height: 40
+                    width: 48
+                    height: parent.height
                     color: minMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
                     Rectangle {
-                        width: 10
-                        height: 1
+                        width: 11
+                        height: 1.4
                         color: "#e6e7eb"
                         anchors.centerIn: parent
                     }
@@ -264,38 +291,52 @@ ApplicationWindow {
                         id: minMa
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: window.showMinimized()
+                        onClicked: trayManager.minimizeWindow()
                     }
                 }
 
-                // Maximize
+                // Maximize / Restore
                 Rectangle {
-                    width: 46
-                    height: 40
+                    width: 48
+                    height: parent.height
                     color: maxMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
-                    Rectangle {
-                        width: 10
-                        height: 10
-                        color: "transparent"
-                        border.color: "#e6e7eb"
-                        border.width: 1
+
+                    Canvas {
+                        id: maxIconCanvas
+                        width: 12
+                        height: 12
                         anchors.centerIn: parent
+                        property bool isMax: trayManager.windowMaximized
+                        onIsMaxChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.reset();
+                            ctx.strokeStyle = "#e6e7eb";
+                            ctx.lineWidth = 1.2;
+                            if (isMax) {
+                                // Restore icon (overlapping windows)
+                                ctx.strokeRect(3.5, 1.5, 7.0, 7.0);
+                                ctx.clearRect(1.0, 3.5, 7.5, 7.5);
+                                ctx.strokeRect(1.5, 3.5, 7.0, 7.0);
+                            } else {
+                                // Single maximize square
+                                ctx.strokeRect(1.5, 1.5, 9.0, 9.0);
+                            }
+                        }
                     }
+
                     MouseArea {
                         id: maxMa
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: {
-                            if (window.visibility === Window.Maximized) window.showNormal();
-                            else window.showMaximized();
-                        }
+                        onClicked: trayManager.toggleMaximizeWindow()
                     }
                 }
 
                 // Close
                 Rectangle {
-                    width: 46
-                    height: 40
+                    width: 48
+                    height: parent.height
                     color: closeMa.containsMouse ? Theme.dangerRed : "transparent"
                     Canvas {
                         width: 10
@@ -1270,11 +1311,13 @@ ApplicationWindow {
 
                             Image {
                                 anchors.fill: parent
-                                anchors.margins: 8
+                                anchors.margins: 5
                                 visible: dnsEngine.customLogoUrl === ""
-                                source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
+                                source: "qrc:/qt/qml/YuYuDNS/assets/header_logo.png"
+                                sourceSize: Qt.size(128, 128)
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
+                                mipmap: true
                             }
                         }
 

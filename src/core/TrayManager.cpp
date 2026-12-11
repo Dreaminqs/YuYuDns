@@ -6,11 +6,13 @@
 #include <QImage>
 #include <QMovie>
 #include <QPixmap>
+#include <QTimer>
 #include <QUrl>
-#include <QWindow>
 #include <cstring>
 
 #ifdef _WIN32
+#include <dwmapi.h>
+
 #define WM_TRAY_NOTIFY   (WM_USER + 210)
 #define ID_TRAY_RESTORE  2001
 #define ID_TRAY_TOGGLE   2002
@@ -27,6 +29,14 @@ static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         }
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void updateDwmCorners(QWindow *win, bool maximized) {
+    if (!win) return;
+    HWND hwnd = reinterpret_cast<HWND>(win->winId());
+    if (!hwnd) return;
+    int cornerPref = maximized ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
+    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 }
 #endif
 
@@ -139,6 +149,120 @@ void TrayManager::setTunnelConnected(bool connected) {
 
 void TrayManager::setTargetWindow(QWindow *window) {
     m_targetWindow = window;
+    if (!m_targetWindow) return;
+
+    m_prevVisibility = m_targetWindow->visibility();
+    m_isMaximized = (m_prevVisibility == QWindow::Maximized);
+    m_wasMaximized = m_isMaximized;
+
+    connect(m_targetWindow, &QWindow::visibilityChanged, this, [this](QWindow::Visibility v) {
+        if (!m_targetWindow) return;
+
+        if (v == QWindow::Maximized) {
+            m_wasMaximized = true;
+            if (!m_isMaximized) {
+                m_isMaximized = true;
+                emit windowMaximizedChanged();
+            }
+#ifdef _WIN32
+            updateDwmCorners(m_targetWindow, true);
+#endif
+            m_prevVisibility = v;
+            return;
+        }
+
+        if (v == QWindow::Windowed) {
+            // If Windows un-minimized our frameless window via Taskbar / Alt+Tab, restore full Maximized state
+            if ((m_prevVisibility == QWindow::Minimized || m_prevVisibility == QWindow::Hidden)
+                && m_wasMaximized && !m_restoringMax) {
+                m_restoringMax = true;
+                m_prevVisibility = QWindow::Maximized;
+                QTimer::singleShot(0, this, [this]() {
+                    if (m_targetWindow && m_wasMaximized) {
+#ifdef _WIN32
+                        updateDwmCorners(m_targetWindow, true);
+#endif
+                        m_targetWindow->showMaximized();
+                        m_targetWindow->raise();
+                        m_targetWindow->requestActivate();
+                    }
+                    m_restoringMax = false;
+                });
+                return;
+            }
+
+            m_wasMaximized = false;
+            if (m_isMaximized) {
+                m_isMaximized = false;
+                emit windowMaximizedChanged();
+            }
+#ifdef _WIN32
+            updateDwmCorners(m_targetWindow, false);
+#endif
+            m_prevVisibility = v;
+            return;
+        }
+
+        if (v == QWindow::Minimized || v == QWindow::Hidden) {
+            m_prevVisibility = v;
+        }
+    });
+}
+
+void TrayManager::minimizeWindow() {
+    if (!m_targetWindow) return;
+    if (m_targetWindow->visibility() == QWindow::Maximized || m_isMaximized) {
+        m_wasMaximized = true;
+    }
+    m_targetWindow->showMinimized();
+}
+
+void TrayManager::toggleMaximizeWindow() {
+    if (!m_targetWindow) return;
+    if (m_targetWindow->visibility() == QWindow::Maximized || m_isMaximized) {
+        m_wasMaximized = false;
+        if (m_isMaximized) {
+            m_isMaximized = false;
+            emit windowMaximizedChanged();
+        }
+#ifdef _WIN32
+        updateDwmCorners(m_targetWindow, false);
+#endif
+        m_targetWindow->showNormal();
+    } else {
+        m_wasMaximized = true;
+        if (!m_isMaximized) {
+            m_isMaximized = true;
+            emit windowMaximizedChanged();
+        }
+#ifdef _WIN32
+        updateDwmCorners(m_targetWindow, true);
+#endif
+        m_targetWindow->showMaximized();
+    }
+}
+
+void TrayManager::restoreTargetWindow() {
+    if (!m_targetWindow) return;
+    if (m_wasMaximized) {
+#ifdef _WIN32
+        updateDwmCorners(m_targetWindow, true);
+#endif
+        m_targetWindow->showMaximized();
+    } else {
+#ifdef _WIN32
+        updateDwmCorners(m_targetWindow, false);
+#endif
+        m_targetWindow->showNormal();
+    }
+    m_targetWindow->raise();
+    m_targetWindow->requestActivate();
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(m_targetWindow->winId());
+    if (hwnd) {
+        SetForegroundWindow(hwnd);
+    }
+#endif
 }
 
 #ifdef _WIN32
@@ -232,7 +356,8 @@ void TrayManager::setCustomIconSource(const QString &localUrlOrPath) {
     };
 
     if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
-        QImage defImg(":/qt/qml/YuYuDNS/assets/logo.png");
+        QImage defImg(":/qt/qml/YuYuDNS/assets/header_logo.png");
+        if (defImg.isNull()) defImg = QImage(":/qt/qml/YuYuDNS/assets/logo.png");
         applyImageFrame(defImg);
         return;
     }
@@ -315,9 +440,9 @@ void TrayManager::showContextMenu() {
     HMENU hMenu = CreatePopupMenu();
     AppendMenuW(hMenu, MF_STRING, ID_TRAY_RESTORE, L"YuYuDNS Penceresini Aç");
     AppendMenuW(hMenu, MF_STRING, ID_TRAY_TOGGLE,
-                m_tunnelConnected ? L"Bağlantıyı Durdur" : L"Tüneli Başlat (WARP + DoH)");
+                m_tunnelConnected ? L"Bağlantıyı Durdur" : L"Tüneli Başlat");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, ID_TRAY_QUIT, L"Proxy Sıfırla ve Çık");
+    AppendMenuW(hMenu, MF_STRING, ID_TRAY_QUIT, L"Ağ Ayarlarını Sıfırla ve Çık");
 
     SetForegroundWindow(m_hwndMsg);
 

@@ -1,3 +1,4 @@
+#include <QAbstractNativeEventFilter>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -36,13 +37,13 @@ struct WINDOWCOMPOSITIONATTRIBDATA {
 
 using SetWindowCompositionAttributeFn = BOOL(WINAPI *)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 
-static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01) {
+static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
     if (!hwnd) return;
 
     BOOL useDark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
 
-    int cornerPref = 2; // DWMWCP_ROUND
+    int cornerPref = isMaximized ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
     HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
@@ -51,7 +52,6 @@ static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01) {
         GetProcAddress(hUser32, "SetWindowCompositionAttribute"));
     if (!setWca) return;
 
-    // Frosted Gaussian Acrylic blur (ACCENT_ENABLE_ACRYLICBLURBEHIND = 4) blurs sharp background text smoothly
     int alphaByte = static_cast<int>(opacity01 * 210.0);
     if (alphaByte < 45) alphaByte = 45;
     if (alphaByte > 238) alphaByte = 238;
@@ -59,7 +59,7 @@ static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01) {
     ACCENT_POLICY accent{};
     accent.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
     accent.AccentFlags = 2;
-    accent.GradientColor = (static_cast<DWORD>(alphaByte) << 24) | 0x00241D1B; // ABGR dark charcoal
+    accent.GradientColor = (static_cast<DWORD>(alphaByte) << 24) | 0x00241D1B;
 
     WINDOWCOMPOSITIONATTRIBDATA data{};
     data.Attrib = 19; // WCA_ACCENT_POLICY
@@ -67,6 +67,44 @@ static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01) {
     data.cbData = sizeof(accent);
     setWca(hwnd, &data);
 }
+
+class FramelessWorkAreaFilter : public QAbstractNativeEventFilter {
+public:
+    HWND targetHwnd = nullptr;
+    DnsEngine *dns = nullptr;
+    TrayManager *tray = nullptr;
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override {
+        if (!targetHwnd || eventType != "windows_generic_MSG") return false;
+        auto *msg = static_cast<MSG *>(message);
+        if (!msg || msg->hwnd != targetHwnd) return false;
+
+        // Constrain maximized frameless window to monitor work area so the Windows Taskbar stays visible
+        if (msg->message == WM_GETMINMAXINFO) {
+            auto *mmi = reinterpret_cast<MINMAXINFO *>(msg->lParam);
+            HMONITOR hMon = MonitorFromWindow(targetHwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(MONITORINFO);
+            if (hMon && GetMonitorInfoW(hMon, &mi)) {
+                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
+            if (result) *result = 0;
+            return true;
+        }
+
+        // Refresh DWM Acrylic surface cleanly when restoring or maximizing from taskbar
+        if (msg->message == WM_SIZE && (msg->wParam == SIZE_RESTORED || msg->wParam == SIZE_MAXIMIZED)) {
+            if (dns) {
+                const bool maxNow = (msg->wParam == SIZE_MAXIMIZED) || (tray && tray->isWindowMaximized());
+                applyWindowsAcrylicBlur(targetHwnd, dns->glassOpacity(), maxNow);
+            }
+        }
+        return false;
+    }
+};
 #endif
 
 int main(int argc, char *argv[]) {
@@ -75,7 +113,11 @@ int main(int argc, char *argv[]) {
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = FindWindowW(nullptr, L"YuYuDNS");
         if (existing) {
-            ShowWindow(existing, SW_RESTORE);
+            if (IsIconic(existing)) {
+                ShowWindow(existing, SW_RESTORE);
+            } else {
+                ShowWindow(existing, SW_SHOW);
+            }
             SetForegroundWindow(existing);
         }
         CloseHandle(hMutex);
@@ -103,7 +145,8 @@ int main(int argc, char *argv[]) {
     defaultFont.setFamilies({"Segoe UI Variable Text", "Segoe UI", "Inter", "Arial"});
     app.setFont(defaultFont);
 
-    QIcon appIcon(":/qt/qml/YuYuDNS/assets/logo.png");
+    QIcon appIcon(":/qt/qml/YuYuDNS/assets/header_logo.png");
+    if (appIcon.isNull()) appIcon = QIcon(":/qt/qml/YuYuDNS/assets/logo.png");
     if (!appIcon.isNull()) {
         app.setWindowIcon(appIcon);
     }
@@ -115,7 +158,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&dnsEngine, &DnsEngine::connectionStateChanged, &trayManager, [&]() {
         trayManager.setTunnelConnected(dnsEngine.isConnected());
         trayManager.updateToolTip(dnsEngine.isConnected()
-                                      ? "YuYuDNS • Kalkan Aktif (WARP + DoH)"
+                                      ? "YuYuDNS • Kalkan Aktif"
                                       : "YuYuDNS • Kalkan Kapalı");
     });
 
@@ -140,18 +183,26 @@ int main(int argc, char *argv[]) {
     engine.loadFromModule("YuYuDNS", "Main");
 
 #ifdef _WIN32
+    static FramelessWorkAreaFilter workAreaFilter;
     HWND mainHwnd = nullptr;
     if (!engine.rootObjects().isEmpty()) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
             mainHwnd = reinterpret_cast<HWND>(win->winId());
-            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity());
+            // Ensure WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU are NOT forcing a native white caption,
+            // while WM_GETMINMAXINFO + TrayManager handle work-area maximize and taskbar restore cleanly.
+            workAreaFilter.targetHwnd = mainHwnd;
+            workAreaFilter.dns = &dnsEngine;
+            workAreaFilter.tray = &trayManager;
+            app.installNativeEventFilter(&workAreaFilter);
+
+            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
         }
     }
-    QObject::connect(&dnsEngine, &DnsEngine::glassOpacityChanged, &app, [&dnsEngine, mainHwnd]() {
+    QObject::connect(&dnsEngine, &DnsEngine::glassOpacityChanged, &app, [&dnsEngine, &trayManager, mainHwnd]() {
         if (mainHwnd) {
-            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity());
+            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), trayManager.isWindowMaximized());
         }
     });
 #endif
