@@ -20,6 +20,25 @@ static BOOL WINAPI consoleCtrlHandler(DWORD) {
     DnsEngine::emergencyRestoreSystemProxyStatic();
     return FALSE;
 }
+
+static void enableWindows11AcrylicGlass(HWND hwnd) {
+    if (!hwnd) return;
+
+    BOOL useDark = TRUE;
+    DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
+
+    // Rounded Windows 11 corners + native DWM shadow
+    int cornerPref = 2; // DWMWCP_ROUND
+    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
+
+    // Extend glass frame into client area for translucent QQuickWindow
+    MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+    // Windows 11 native Acrylic translucent backdrop (DWMSBT_TRANSIENTWINDOW = 3)
+    int backdropType = 3;
+    DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &backdropType, sizeof(backdropType));
+}
 #endif
 
 int main(int argc, char *argv[]) {
@@ -39,6 +58,7 @@ int main(int argc, char *argv[]) {
 
     std::atexit(&DnsEngine::emergencyRestoreSystemProxyStatic);
 
+    QQuickWindow::setDefaultAlphaBuffer(true);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough
     );
@@ -46,13 +66,13 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("YuYuDNS");
     app.setOrganizationName("YuYuDev");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion("1.1.0");
 
     QQuickStyle::setStyle("Basic");
 
-    QFont defaultFont("Segoe UI", 10);
+    QFont defaultFont("Segoe UI Variable Text", 10);
     defaultFont.setStyleHint(QFont::SansSerif);
-    defaultFont.setFamilies({"Segoe UI", "Segoe UI Variable Text", "Arial"});
+    defaultFont.setFamilies({"Segoe UI Variable Text", "Segoe UI", "Inter", "Arial"});
     app.setFont(defaultFont);
 
     QIcon appIcon(":/qt/qml/YuYuDNS/assets/logo.png");
@@ -94,11 +114,7 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
     if (!engine.rootObjects().isEmpty()) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
-            HWND hwnd = reinterpret_cast<HWND>(win->winId());
-            if (hwnd) {
-                BOOL useDark = TRUE;
-                DwmSetWindowAttribute(hwnd, 20, &useDark, sizeof(useDark));
-            }
+            enableWindows11AcrylicGlass(reinterpret_cast<HWND>(win->winId()));
         }
     }
 #endif

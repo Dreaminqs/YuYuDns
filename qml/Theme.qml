@@ -4,28 +4,31 @@ import QtQuick
 QtObject {
     id: root
 
-    readonly property color bgBase:       "#070b14"
-    readonly property color bgSidebar:    "#0a101d"
-    readonly property color bgCard:       "#0f1728"
-    readonly property color bgCardHover:  "#141f35"
-    readonly property color bgInput:      "#090e1a"
+    // Translucent Acrylic Glass Palette matching yuyudns-seffaf.html
+    readonly property color windowGlass:     Qt.rgba(32/255, 33/255, 40/255, 0.58)
+    readonly property color windowBorder:    Qt.rgba(1, 1, 1, 0.14)
+    readonly property color barBg:           Qt.rgba(10/255, 11/255, 16/255, 0.38)
+    readonly property color panelGlass:      Qt.rgba(1, 1, 1, 0.06)
+    readonly property color panelBorder:     Qt.rgba(1, 1, 1, 0.11)
 
-    readonly property color borderDim:    "#1b2740"
-    readonly property color borderBright: "#283a5e"
+    readonly property color btnBg:           Qt.rgba(1, 1, 1, 0.09)
+    readonly property color btnHover:        Qt.rgba(1, 1, 1, 0.16)
+    readonly property color btnActive:       Qt.rgba(1, 1, 1, 0.05)
+    readonly property color btnBorder:       Qt.rgba(1, 1, 1, 0.15)
+    readonly property color divider:         Qt.rgba(1, 1, 1, 0.10)
 
-    readonly property color accent:       "#00e5ff"
-    readonly property color accentGreen:  "#10b981"
-    readonly property color accentAmber:  "#f59e0b"
-    readonly property color accentRed:    "#ef4444"
-    readonly property color accentPurple: "#8b5cf6"
+    readonly property color accent:          "#4cc2ff"
+    readonly property color accentHover:     "#6ccdff"
+    readonly property color accentDarkText:  "#00263a"
+    readonly property color accentGreen:     "#4cd98a"
+    readonly property color accentGreenText: "#7ee0a9"
+    readonly property color accentAmber:     "#f59e0b"
+    readonly property color dangerRed:       "#c42b1c"
 
-    readonly property color textPrimary:   "#f1f5f9"
-    readonly property color textSecondary: "#94a3b8"
-    readonly property color textMuted:     "#64748b"
+    readonly property color textPrimary:     "#f3f3f5"
+    readonly property color textSecondary:   "#cbced8"
+    readonly property color textMuted:       "#9a9ca5"
 
-    readonly property int radiusSm: 6
-    readonly property int radiusMd: 10
-    readonly property int radiusLg: 14
-
-    readonly property string fontFamily: "Segoe UI"
+    readonly property string fontFamily:     "Segoe UI Variable Text"
+    readonly property string monoFont:       "Cascadia Mono"
 }

@@ -5,17 +5,46 @@ import YuYuDNS
 
 ApplicationWindow {
     id: window
-    width: 980
-    height: 650
-    minimumWidth: 880
-    minimumHeight: 580
+    width: 960
+    height: 680
+    minimumWidth: 900
+    minimumHeight: 650
     visible: true
     title: "YuYuDNS"
     flags: Qt.Window | Qt.FramelessWindowHint
-    color: Theme.bgBase
+    color: "transparent"
 
-    property int activeTab: 0
     property bool forceQuitting: false
+    property bool showDnsModal: false
+    property bool showToolsModal: false
+
+    function currentProfile() {
+        var list = dnsEngine.dnsProfiles;
+        var idx = dnsEngine.selectedProfileIndex;
+        if (list && idx >= 0 && idx < list.length) {
+            return list[idx];
+        }
+        return {
+            name: "Cloudflare",
+            primaryIp: "1.1.1.1",
+            secondaryIp: "1.0.0.1",
+            latencyMs: -1
+        };
+    }
+
+    function modeDescription() {
+        var m = dnsEngine.connectionMode;
+        if (m === 3) return I18n.t("descFull");
+        if (m === 0) return I18n.t("descEduroam");
+        if (m === 1) return I18n.t("descQuic");
+        return I18n.t("descLocal");
+    }
+
+    function formattedAdapterDns() {
+        var raw = dnsEngine.activeAdapterDns;
+        if (!raw || raw === "") return "DHCP";
+        return raw.replace(/,\s*/g, " · ");
+    }
 
     onClosing: function(close) {
         if (!forceQuitting && dnsEngine.connected && dnsEngine.minimizeToTray) {
@@ -41,181 +70,1310 @@ ApplicationWindow {
         }
     }
 
-    // Outer Window Border + Background
-    Rectangle {
-        anchors.fill: parent
-        color: Theme.bgBase
-        border.color: "#1c2a44"
-        border.width: 1
-    }
+    // Reusable Glass Button matching .b and .b.a / .b.g in yuyudns-seffaf.html
+    component GlassButton: Rectangle {
+        id: gbtn
+        property string text: ""
+        property bool accentFill: false
+        property bool ghost: false
+        property color textColorOverride: "transparent"
+        property int pixelSize: 14
+        signal clicked()
 
-    // Subtle ambient corner glows
-    Rectangle {
-        width: 360
-        height: 360
-        radius: 180
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: -120
-        opacity: 0.06
-        color: Theme.accent
-    }
+        implicitHeight: 44
+        implicitWidth: btnLabel.implicitWidth + 36
+        radius: 8
 
-    Rectangle {
-        width: 320
-        height: 320
-        radius: 160
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.margins: -100
-        opacity: 0.05
-        color: Theme.accentGreen
-    }
-
-    // Custom Frameless Window Title Bar
-    Rectangle {
-        id: titleBar
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 1
-        height: 32
-        z: 100
-        color: "#090e1a"
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.LeftButton
-            onPressed: {
-                if (mouse.button === Qt.LeftButton) {
-                    window.startSystemMove();
-                }
+        color: {
+            if (accentFill) {
+                return gArea.pressed ? "#3ab3f0" : (gArea.containsMouse ? Theme.accentHover : Theme.accent);
             }
-            onDoubleClicked: {
-                if (window.visibility === Window.Maximized) {
-                    window.showNormal();
-                } else {
-                    window.showMaximized();
-                }
+            if (ghost) {
+                return gArea.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent";
             }
+            if (gArea.pressed) return Theme.btnActive;
+            return gArea.containsMouse ? Theme.btnHover : Theme.btnBg;
+        }
+
+        border.width: ghost ? 0 : 1
+        border.color: accentFill ? Theme.accent : Theme.btnBorder
+
+        // Subtle top highlight / bottom shadow edge
+        Rectangle {
+            visible: !gbtn.ghost && !gbtn.accentFill
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            height: 1
+            color: Qt.rgba(0, 0, 0, 0.18)
         }
 
         Text {
+            id: btnLabel
             anchors.centerIn: parent
-            text: I18n.t("appName") + " — " + I18n.t("appSubtitle")
-            color: Theme.textMuted
-            font.pixelSize: 11
+            text: gbtn.text
             font.family: Theme.fontFamily
+            font.pixelSize: gbtn.pixelSize
+            font.weight: Font.DemiBold
+            color: {
+                if (gbtn.textColorOverride.a > 0) return gbtn.textColorOverride;
+                if (gbtn.accentFill) return Theme.accentDarkText;
+                if (gbtn.ghost) return "#cfd1d8";
+                return gArea.pressed ? "#c9cbd2" : Theme.textPrimary;
+            }
         }
 
-        Row {
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            z: 10
+        MouseArea {
+            id: gArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: gbtn.clicked()
+        }
+    }
 
-            // Minimize
-            Rectangle {
-                width: 42
-                height: parent.height
-                color: minArea.containsMouse ? "#172238" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: "─"
-                    color: Theme.textSecondary
-                    font.pixelSize: 11
+    // Reusable Pill Switch matching input[type=checkbox] (44x24) in yuyudns-seffaf.html
+    component GlassSwitch: Rectangle {
+        id: sw
+        property bool checked: false
+        signal toggled(bool newValue)
+
+        width: 44
+        height: 24
+        radius: 12
+        color: checked ? Theme.accent : "transparent"
+        border.width: 1
+        border.color: checked ? Theme.accent : Theme.textMuted
+
+        Behavior on color { ColorAnimation { duration: 150 } }
+
+        Rectangle {
+            width: 14
+            height: 14
+            radius: 7
+            y: 5
+            x: sw.checked ? 25 : 5
+            color: sw.checked ? Theme.accentDarkText : "#cfd1d8"
+            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sw.toggled(!sw.checked)
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Frosted Glass Root Container (960x680)
+    // ═══════════════════════════════════════════════════════════════════════
+    Rectangle {
+        id: glassFrame
+        anchors.fill: parent
+        radius: 10
+        color: Theme.windowGlass
+        border.color: Theme.windowBorder
+        border.width: 1
+        clip: true
+
+        // ───────────────────────────────────────────────────────────────────
+        // 1. Top Title Bar (40px)
+        // ───────────────────────────────────────────────────────────────────
+        Rectangle {
+            id: topBar
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 40
+            color: Theme.barBg
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                onPressed: function(mouse) {
+                    if (mouse.button === Qt.LeftButton) {
+                        window.startSystemMove();
+                    }
                 }
-                MouseArea {
-                    id: minArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: window.showMinimized()
+                onDoubleClicked: {
+                    if (window.visibility === Window.Maximized) window.showNormal();
+                    else window.showMaximized();
                 }
             }
 
-            // Maximize / Restore
-            Rectangle {
-                width: 42
-                height: parent.height
-                color: maxArea.containsMouse ? "#172238" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: window.visibility === Window.Maximized ? "❐" : "□"
-                    color: Theme.textSecondary
-                    font.pixelSize: 11
+            // Left Brand Logo (.GIF / .PNG / Shield SVG) + Title
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 10
+
+                Item {
+                    width: 20
+                    height: 20
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    AnimatedImage {
+                        id: headerGifLogo
+                        anchors.fill: parent
+                        visible: dnsEngine.customLogoUrl !== ""
+                        source: dnsEngine.customLogoUrl
+                        playing: visible && window.visible
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                    }
+
+                    Canvas {
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 18
+                        visible: dnsEngine.customLogoUrl === ""
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.reset();
+                            ctx.fillStyle = "#0f3a52";
+                            ctx.strokeStyle = "#4cc2ff";
+                            ctx.lineWidth = 1.6;
+                            ctx.lineJoin = "round";
+                            ctx.beginPath();
+                            ctx.moveTo(9, 1.8);
+                            ctx.lineTo(15.6, 4.3);
+                            ctx.lineTo(15.6, 9.0);
+                            ctx.bezierCurveTo(15.6, 13.0, 12.8, 15.6, 9, 16.5);
+                            ctx.bezierCurveTo(5.2, 15.6, 2.4, 13.0, 2.4, 9.0);
+                            ctx.lineTo(2.4, 4.3);
+                            ctx.closePath();
+                            ctx.fill();
+                            ctx.stroke();
+                        }
+                    }
                 }
-                MouseArea {
-                    id: maxArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: {
-                        if (window.visibility === Window.Maximized) window.showNormal();
-                        else window.showMaximized();
+
+                Text {
+                    text: "YuYuDNS"
+                    color: "#c4c6cd"
+                    font.pixelSize: 12
+                    font.family: Theme.fontFamily
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            // Right Window Controls (46x40)
+            Row {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+
+                // Minimize
+                Rectangle {
+                    width: 46
+                    height: 40
+                    color: minMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    Rectangle {
+                        width: 10
+                        height: 1
+                        color: "#e6e7eb"
+                        anchors.centerIn: parent
+                    }
+                    MouseArea {
+                        id: minMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: window.showMinimized()
+                    }
+                }
+
+                // Maximize
+                Rectangle {
+                    width: 46
+                    height: 40
+                    color: maxMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    Rectangle {
+                        width: 10
+                        height: 10
+                        color: "transparent"
+                        border.color: "#e6e7eb"
+                        border.width: 1
+                        anchors.centerIn: parent
+                    }
+                    MouseArea {
+                        id: maxMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            if (window.visibility === Window.Maximized) window.showNormal();
+                            else window.showMaximized();
+                        }
+                    }
+                }
+
+                // Close
+                Rectangle {
+                    width: 46
+                    height: 40
+                    color: closeMa.containsMouse ? Theme.dangerRed : "transparent"
+                    Canvas {
+                        width: 10
+                        height: 10
+                        anchors.centerIn: parent
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.reset();
+                            ctx.strokeStyle = "#e6e7eb";
+                            ctx.lineWidth = 1.2;
+                            ctx.beginPath();
+                            ctx.moveTo(0, 0); ctx.lineTo(10, 10);
+                            ctx.moveTo(10, 0); ctx.lineTo(0, 10);
+                            ctx.stroke();
+                        }
+                    }
+                    MouseArea {
+                        id: closeMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: window.close()
+                    }
+                }
+            }
+        }
+
+        // ───────────────────────────────────────────────────────────────────
+        // 2. Main Two-Column Content Area
+        // ───────────────────────────────────────────────────────────────────
+        RowLayout {
+            anchors.top: topBar.bottom
+            anchors.bottom: footerBar.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 28
+            spacing: 36
+
+            // ═══════════════════════════════════════════════════════════════
+            // LEFT COLUMN: Shield Power Panel (300px)
+            // ═══════════════════════════════════════════════════════════════
+            Rectangle {
+                Layout.preferredWidth: 300
+                Layout.fillHeight: true
+                radius: 14
+                color: Theme.panelGlass
+                border.color: dnsEngine.connected
+                              ? Qt.rgba(76/255, 217/255, 138/255, 0.35)
+                              : Theme.panelBorder
+                border.width: 1
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    // 200x200 Dotted Ring + Inner Circle + 120x120 Glass Power Button
+                    Item {
+                        width: 200
+                        height: 200
+                        anchors.horizontalCenter: parent.horizontalCenter
+
+                        Canvas {
+                            id: ringCanvas
+                            anchors.fill: parent
+                            property bool isOn: dnsEngine.connected
+                            property bool isWait: dnsEngine.connecting
+                            onIsOnChanged: requestPaint()
+                            onIsWaitChanged: requestPaint()
+
+                            RotationAnimator on rotation {
+                                running: dnsEngine.connecting
+                                loops: Animation.Infinite
+                                from: 0
+                                to: 360
+                                duration: 9000
+                            }
+
+                            onPaint: {
+                                var ctx = getContext("2d");
+                                ctx.reset();
+                                var cx = 100, cy = 100;
+
+                                // Outer dotted circle r=92 matching stroke-dasharray="1.5 7.2" stroke-width="4"
+                                var dotCount = 66;
+                                ctx.fillStyle = isOn
+                                                ? "rgba(76, 217, 138, 0.55)"
+                                                : (isWait ? "rgba(76, 194, 255, 0.50)" : "rgba(255, 255, 255, 0.22)");
+                                for (var i = 0; i < dotCount; i++) {
+                                    var ang = (i / dotCount) * Math.PI * 2;
+                                    var dx = cx + Math.cos(ang) * 92;
+                                    var dy = cy + Math.sin(ang) * 92;
+                                    ctx.beginPath();
+                                    ctx.arc(dx, dy, 2.0, 0, Math.PI * 2);
+                                    ctx.fill();
+                                }
+
+                                // Inner translucent circle r=76
+                                ctx.beginPath();
+                                ctx.arc(cx, cy, 76, 0, Math.PI * 2);
+                                ctx.fillStyle = isOn ? "rgba(76, 217, 138, 0.07)" : "rgba(255, 255, 255, 0.05)";
+                                ctx.fill();
+                                ctx.lineWidth = 1;
+                                ctx.strokeStyle = isOn ? "rgba(76, 217, 138, 0.28)" : "rgba(255, 255, 255, 0.14)";
+                                ctx.stroke();
+                            }
+                        }
+
+                        // 120x120 Center Circular Power Button
+                        Rectangle {
+                            id: orbBtn
+                            x: 40
+                            y: 40
+                            width: 120
+                            height: 120
+                            radius: 60
+                            clip: true
+                            color: orbMouse.pressed
+                                   ? Qt.rgba(1, 1, 1, 0.07)
+                                   : (orbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.10))
+                            border.width: 1
+                            border.color: dnsEngine.connected
+                                          ? Qt.rgba(76/255, 217/255, 138/255, 0.50)
+                                          : Qt.rgba(1, 1, 1, 0.20)
+
+                            AnimatedImage {
+                                anchors.centerIn: parent
+                                width: 78
+                                height: 78
+                                visible: dnsEngine.customLogoUrl !== "" && dnsEngine.showLogoInOrb
+                                source: dnsEngine.customLogoUrl
+                                playing: visible && window.visible
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
+
+                            Canvas {
+                                width: 46
+                                height: 46
+                                anchors.centerIn: parent
+                                visible: !(dnsEngine.customLogoUrl !== "" && dnsEngine.showLogoInOrb)
+                                property color strokeCol: dnsEngine.connected
+                                                          ? Theme.accentGreen
+                                                          : (dnsEngine.connecting ? Theme.accentAmber : Theme.accent)
+                                onStrokeColChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    ctx.strokeStyle = strokeCol;
+                                    ctx.lineWidth = 3.2;
+                                    ctx.lineCap = "round";
+
+                                    // Top vertical stem: M12 3v8.5 (scaled 24->46)
+                                    var s = 46.0 / 24.0;
+                                    ctx.beginPath();
+                                    ctx.moveTo(12 * s, 3.2 * s);
+                                    ctx.lineTo(12 * s, 11.5 * s);
+                                    ctx.stroke();
+
+                                    // Arc: a8 8 0 1 0 11.4 0
+                                    ctx.beginPath();
+                                    ctx.arc(12 * s, 12.6 * s, 7.8 * s, -Math.PI * 0.26, Math.PI * 1.26, false);
+                                    ctx.stroke();
+                                }
+                            }
+
+                            MouseArea {
+                                id: orbMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: dnsEngine.toggleConnection()
+                            }
+                        }
+                    }
+
+                    Item { width: 1; height: 6 }
+
+                    // Main Status Heading (26px Bold)
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: dnsEngine.connected
+                              ? I18n.t("shieldOn")
+                              : (dnsEngine.connecting ? I18n.t("shieldConnecting") : I18n.t("shieldOff"))
+                        color: dnsEngine.connected ? Theme.accentGreenText : Theme.textPrimary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 26
+                        font.weight: Font.Bold
+                    }
+
+                    // Status Subtitle (13px)
+                    Text {
+                        width: 252
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        text: dnsEngine.connected
+                              ? (dnsEngine.uptimeString + (dnsEngine.coloCity !== "" ? (" · " + dnsEngine.coloCity) : ""))
+                              : (dnsEngine.connecting ? dnsEngine.statusText : I18n.t("readySubtitle"))
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                    }
+
+                    Item { width: 1; height: 8 }
+
+                    // Primary Connect / Disconnect Button (220px)
+                    GlassButton {
+                        width: 220
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        accentFill: !dnsEngine.connected && !dnsEngine.connecting
+                        text: (dnsEngine.connected || dnsEngine.connecting)
+                              ? I18n.t("disconnectBtn")
+                              : I18n.t("connectBtn")
+                        onClicked: dnsEngine.toggleConnection()
+                    }
+
+                    Item { width: 1; height: 12 }
+
+                    // Bottom Exit IP & Latency Key-Value Rows (220px)
+                    Column {
+                        width: 220
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 8
+
+                        RowLayout {
+                            width: parent.width
+                            Text {
+                                text: I18n.t("exitIp")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: (dnsEngine.connected && dnsEngine.exitIp !== "") ? dnsEngine.exitIp : "—"
+                                color: Theme.textSecondary
+                                font.family: Theme.monoFont
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            Text {
+                                text: I18n.t("latency")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: (dnsEngine.connected && dnsEngine.currentLatencyMs > 0)
+                                      ? (dnsEngine.currentLatencyMs + " ms")
+                                      : "— ms"
+                                color: (dnsEngine.connected && dnsEngine.currentLatencyMs > 0)
+                                       ? Theme.accentGreenText
+                                       : Theme.textSecondary
+                                font.family: Theme.monoFont
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                        }
                     }
                 }
             }
 
-            // Close
-            Rectangle {
-                width: 44
-                height: parent.height
-                color: closeArea.containsMouse ? "#dc2626" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: "✕"
-                    color: closeArea.containsMouse ? "#ffffff" : Theme.textSecondary
-                    font.pixelSize: 12
+            // ═══════════════════════════════════════════════════════════════
+            // RIGHT COLUMN: Controls & Settings
+            // ═══════════════════════════════════════════════════════════════
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 14
+
+                // ── Section 1: Bağlantı Modu (Segmented Control) ──
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 9
+
+                    Text {
+                        text: I18n.t("connModeHeader")
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.6
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 52
+                        radius: 10
+                        color: Qt.rgba(0, 0, 0, 0.30)
+                        border.color: Qt.rgba(1, 1, 1, 0.10)
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            spacing: 4
+
+                            Repeater {
+                                model: [
+                                    { modeVal: 3, labelKey: "segFull" },
+                                    { modeVal: 0, labelKey: "segEduroam" },
+                                    { modeVal: 1, labelKey: "segQuic" },
+                                    { modeVal: 2, labelKey: "segLocal" }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: segPill
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 7
+                                    readonly property bool active: dnsEngine.connectionMode === modelData.modeVal
+                                    color: active
+                                           ? Qt.rgba(1, 1, 1, 0.17)
+                                           : (segMa.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : "transparent")
+                                    border.width: active ? 1 : 0
+                                    border.color: Qt.rgba(1, 1, 1, 0.22)
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: I18n.t(modelData.labelKey)
+                                        color: segPill.active ? "#ffffff" : (segMa.containsMouse ? "#e6e7eb" : Theme.textSecondary)
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                    }
+
+                                    MouseArea {
+                                        id: segMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: dnsEngine.connectionMode = modelData.modeVal
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: window.modeDescription()
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        lineHeight: 1.35
+                        wrapMode: Text.WordWrap
+                    }
                 }
-                MouseArea {
-                    id: closeArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: window.close()
+
+                // Divider .hr
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                // ── Section 2: DNS Sunucusu & Canlı DoH Sorgusu ──
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 9
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: I18n.t("dnsHeader")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.6
+                        }
+                        Item { Layout.fillWidth: true }
+
+                        GlassButton {
+                            ghost: true
+                            implicitHeight: 32
+                            pixelSize: 13
+                            textColorOverride: Theme.accent
+                            text: dnsEngine.benchmarking ? I18n.t("benchmarking") : I18n.t("benchmarkAll")
+                            onClicked: {
+                                if (!dnsEngine.benchmarking) {
+                                    dnsEngine.runDnsBenchmark();
+                                    window.showDnsModal = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // 60px DNS Provider Selector Button
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 60
+                        radius: 8
+                        color: dnsSelMa.pressed
+                               ? Theme.btnActive
+                               : (dnsSelMa.containsMouse ? Theme.btnHover : Theme.btnBg)
+                        border.color: Theme.btnBorder
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+                            spacing: 14
+
+                            Column {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Row {
+                                    spacing: 8
+                                    Text {
+                                        text: window.currentProfile().name
+                                        color: Theme.textPrimary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 15
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Rectangle {
+                                        visible: window.currentProfile().latencyMs > 0
+                                        height: 18
+                                        width: latTxt.implicitWidth + 12
+                                        radius: 9
+                                        color: Qt.rgba(76/255, 217/255, 138/255, 0.16)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        Text {
+                                            id: latTxt
+                                            anchors.centerIn: parent
+                                            text: window.currentProfile().latencyMs + " ms"
+                                            color: Theme.accentGreenText
+                                            font.family: Theme.monoFont
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: window.currentProfile().primaryIp + " · " + window.currentProfile().secondaryIp + " · DoH"
+                                    color: Theme.textSecondary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12
+                                }
+                            }
+
+                            Text {
+                                text: I18n.t("changeBtn")
+                                color: Theme.textSecondary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
+
+                            Canvas {
+                                width: 14
+                                height: 14
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    ctx.strokeStyle = "#cbced8";
+                                    ctx.lineWidth = 2.2;
+                                    ctx.lineCap = "round";
+                                    ctx.lineJoin = "round";
+                                    ctx.beginPath();
+                                    ctx.moveTo(3, 5);
+                                    ctx.lineTo(7, 9);
+                                    ctx.lineTo(11, 5);
+                                    ctx.stroke();
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: dnsSelMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: window.showDnsModal = true
+                        }
+                    }
+
+                    // DoH Query Input + Sorgula Button
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 44
+                            radius: 8
+                            color: Qt.rgba(0, 0, 0, 0.30)
+                            border.color: Qt.rgba(1, 1, 1, 0.16)
+                            border.width: 1
+                            clip: true
+
+                            // 2px #4cc2ff bottom underline matching yuyudns-seffaf.html
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 2
+                                color: Theme.accent
+                            }
+
+                            TextInput {
+                                id: dohInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: "turkanime.to"
+                                color: Theme.textPrimary
+                                font.family: Theme.monoFont
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                                selectByMouse: true
+                                onAccepted: dnsEngine.testDohDomain(dohInput.text)
+                            }
+                        }
+
+                        GlassButton {
+                            text: I18n.t("queryBtn")
+                            onClicked: dnsEngine.testDohDomain(dohInput.text)
+                        }
+                    }
+
+                    Text {
+                        visible: dnsEngine.dohTestResult !== ""
+                        Layout.fillWidth: true
+                        text: dnsEngine.dohTestResult
+                        color: dnsEngine.dohTestLatencyMs > 0 ? Theme.accentGreenText : Theme.textSecondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+                }
+
+                // Divider .hr
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                // ── Section 3: Windows Ağ Kartı · Wi-Fi ──
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 9
+
+                    Text {
+                        text: I18n.t("adapterHeaderPrefix") + (dnsEngine.activeAdapterName !== "" ? dnsEngine.activeAdapterName.toUpperCase() : "WI-FI")
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.6
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: dnsEngine.systemActionMessage !== ""
+                              ? dnsEngine.systemActionMessage
+                              : (I18n.t("currentDnsPrefix") + window.formattedAdapterDns())
+                        color: dnsEngine.systemActionMessage !== ""
+                               ? (dnsEngine.systemActionSuccess ? Theme.accentGreenText : Theme.accentAmber)
+                               : Theme.textSecondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            text: I18n.t("applyDnsBtn")
+                            onClicked: dnsEngine.applySystemAdapterDns()
+                        }
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            text: I18n.t("resetDhcpBtn")
+                            onClicked: dnsEngine.resetSystemAdapterDns()
+                        }
+                    }
+                }
+
+                // Divider .hr
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                // ── Section 4: Campus / Gov Direct Bypass Switch ──
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        Text {
+                            text: I18n.t("campusTitle")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: I18n.t("campusDesc")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+                    }
+
+                    GlassSwitch {
+                        checked: dnsEngine.bypassCampusDomains
+                        onToggled: function(v) { dnsEngine.bypassCampusDomains = v; }
+                    }
                 }
             }
         }
 
+        // ───────────────────────────────────────────────────────────────────
+        // 3. Bottom Status Footer Bar (48px)
+        // ───────────────────────────────────────────────────────────────────
         Rectangle {
+            id: footerBar
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 1
-            color: Theme.borderDim
-        }
-    }
+            height: 48
+            color: Theme.barBg
 
-    // Main Content Area
-    RowLayout {
-        anchors.top: titleBar.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 1
-        spacing: 0
-
-        Sidebar {
-            Layout.fillHeight: true
-            currentIndex: window.activeTab
-            onTabSelected: function(idx) { window.activeTab = idx; }
-        }
-
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            ShieldView {
+            RowLayout {
                 anchors.fill: parent
-                visible: window.activeTab === 0
+                anchors.leftMargin: 20
+                anchors.rightMargin: 16
+                spacing: 16
+
+                // Green EAC · Eduroam safe indicator
+                Row {
+                    spacing: 8
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: Theme.accentGreen
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: I18n.t("eacFooter")
+                        color: Theme.accentGreenText
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                // Center Proxy & DoH Ports
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Proxy " + dnsEngine.localProxyEndpoint + " · DoH " + dnsEngine.localDohEndpoint
+                    color: Theme.textSecondary
+                    font.family: Theme.monoFont
+                    font.pixelSize: 12
+                }
+
+                // Right Tools & Language Buttons
+                GlassButton {
+                    ghost: true
+                    implicitHeight: 36
+                    pixelSize: 13
+                    text: I18n.t("toolsBtn")
+                    onClicked: window.showToolsModal = true
+                }
+
+                GlassButton {
+                    ghost: true
+                    implicitHeight: 36
+                    implicitWidth: 46
+                    pixelSize: 13
+                    text: dnsEngine.language.toUpperCase()
+                    onClicked: dnsEngine.language = (dnsEngine.language === "tr" ? "en" : "tr")
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // MODAL 1: DNS Server Picker & Benchmark Sheet
+        // ═══════════════════════════════════════════════════════════════════
+        Rectangle {
+            visible: window.showDnsModal
+            anchors.fill: parent
+            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            z: 50
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: window.showDnsModal = false
             }
 
-            DnsProfilesView {
+            Rectangle {
+                width: 540
+                implicitHeight: dnsModalCol.implicitHeight + 36
+                anchors.centerIn: parent
+                radius: 14
+                color: "#1b1d26"
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    id: dnsModalCol
+                    anchors.fill: parent
+                    anchors.margins: 18
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: I18n.t("dnsModalTitle")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.Bold
+                        }
+                        Item { Layout.fillWidth: true }
+
+                        GlassButton {
+                            visible: dnsEngine.fastestProfileIndex >= 0
+                            implicitHeight: 34
+                            pixelSize: 12
+                            accentFill: true
+                            text: I18n.t("pickFastest")
+                            onClicked: {
+                                dnsEngine.selectFastestProfile();
+                                window.showDnsModal = false;
+                            }
+                        }
+
+                        GlassButton {
+                            implicitHeight: 34
+                            pixelSize: 12
+                            text: dnsEngine.benchmarking ? I18n.t("benchmarking") : I18n.t("benchmarkAll")
+                            onClicked: dnsEngine.runDnsBenchmark()
+                        }
+                    }
+
+                    Repeater {
+                        model: dnsEngine.dnsProfiles
+
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            height: 54
+                            radius: 8
+                            readonly property bool sel: modelData.isSelected
+                            color: sel ? Qt.rgba(76/255, 194/255, 255/255, 0.16)
+                                       : (pMa.containsMouse ? Theme.btnHover : Theme.btnBg)
+                            border.color: sel ? Theme.accent : Theme.btnBorder
+                            border.width: 1
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                spacing: 10
+
+                                Column {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Row {
+                                        spacing: 8
+                                        Text {
+                                            text: modelData.name
+                                            color: Theme.textPrimary
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 14
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            text: modelData.badge
+                                            color: Theme.accent
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 11
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    Text {
+                                        text: modelData.primaryIp + " · " + modelData.secondaryIp + " · " + modelData.dohUrl
+                                        color: Theme.textSecondary
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        width: 380
+                                    }
+                                }
+
+                                Text {
+                                    visible: modelData.latencyMs !== -1
+                                    text: modelData.latencyMs > 0 ? (modelData.latencyMs + " ms") : "—"
+                                    color: modelData.latencyMs > 0 ? Theme.accentGreenText : Theme.textMuted
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                }
+                            }
+
+                            MouseArea {
+                                id: pMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    dnsEngine.selectDnsProfile(modelData.index);
+                                    if (modelData.id !== "custom") {
+                                        window.showDnsModal = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom DNS quick row
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.preferredWidth: 110
+                            height: 36
+                            radius: 7
+                            color: Qt.rgba(0, 0, 0, 0.35)
+                            border.color: Theme.btnBorder
+                            TextInput {
+                                id: cIp1
+                                anchors.fill: parent; anchors.margins: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: dnsEngine.customPrimaryIp
+                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 12
+                                selectByMouse: true
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 110
+                            height: 36
+                            radius: 7
+                            color: Qt.rgba(0, 0, 0, 0.35)
+                            border.color: Theme.btnBorder
+                            TextInput {
+                                id: cIp2
+                                anchors.fill: parent; anchors.margins: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: dnsEngine.customSecondaryIp
+                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 12
+                                selectByMouse: true
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 36
+                            radius: 7
+                            color: Qt.rgba(0, 0, 0, 0.35)
+                            border.color: Theme.btnBorder
+                            TextInput {
+                                id: cDoh
+                                anchors.fill: parent; anchors.margins: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: dnsEngine.customDohUrl
+                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 11
+                                selectByMouse: true
+                            }
+                        }
+                        GlassButton {
+                            implicitHeight: 36
+                            pixelSize: 12
+                            text: I18n.t("customDnsSave")
+                            onClicked: {
+                                dnsEngine.saveCustomDns(cIp1.text, cIp2.text, cDoh.text);
+                                window.showDnsModal = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // MODAL 2: Tools & Animated GIF Logo Customizer
+        // ═══════════════════════════════════════════════════════════════════
+        Rectangle {
+            visible: window.showToolsModal
+            anchors.fill: parent
+            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            z: 50
+
+            MouseArea {
                 anchors.fill: parent
-                visible: window.activeTab === 1
+                onClicked: window.showToolsModal = false
             }
 
-            SettingsView {
-                anchors.fill: parent
-                visible: window.activeTab === 2
+            Rectangle {
+                width: 500
+                implicitHeight: toolsModalCol.implicitHeight + 36
+                anchors.centerIn: parent
+                radius: 14
+                color: "#1b1d26"
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    id: toolsModalCol
+                    anchors.fill: parent
+                    anchors.margins: 18
+                    spacing: 14
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: I18n.t("toolsModalTitle")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.Bold
+                        }
+                        Item { Layout.fillWidth: true }
+                        GlassButton {
+                            ghost: true
+                            implicitHeight: 32
+                            pixelSize: 13
+                            text: I18n.t("closeBtn")
+                            onClicked: window.showToolsModal = false
+                        }
+                    }
+
+                    // Custom Animated GIF / PNG Logo Section
+                    Text {
+                        text: I18n.t("logoSection")
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.6
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        Rectangle {
+                            width: 52
+                            height: 52
+                            radius: 10
+                            color: Qt.rgba(1, 1, 1, 0.08)
+                            border.color: Theme.btnBorder
+                            border.width: 1
+
+                            AnimatedImage {
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                visible: dnsEngine.customLogoUrl !== ""
+                                source: dnsEngine.customLogoUrl
+                                playing: visible && window.showToolsModal
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
+
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                visible: dnsEngine.customLogoUrl === ""
+                                source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
+                        }
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            accentFill: true
+                            text: I18n.t("pickLogoBtn")
+                            onClicked: dnsEngine.chooseCustomLogo()
+                        }
+
+                        GlassButton {
+                            visible: dnsEngine.customLogoUrl !== ""
+                            text: I18n.t("resetLogoBtn")
+                            onClicked: dnsEngine.resetCustomLogo()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: I18n.t("orbLogoSwitch")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+                        GlassSwitch {
+                            checked: dnsEngine.showLogoInOrb
+                            onToggled: function(v) { dnsEngine.showLogoInOrb = v; }
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                    // Network Repair Tools
+                    Text {
+                        text: I18n.t("netToolsSection")
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.6
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            pixelSize: 12
+                            text: I18n.t("flushDnsBtn")
+                            onClicked: dnsEngine.flushDnsCache()
+                        }
+                        GlassButton {
+                            Layout.fillWidth: true
+                            pixelSize: 12
+                            text: I18n.t("resetProxyBtn")
+                            onClicked: dnsEngine.emergencyResetProxy()
+                        }
+                        GlassButton {
+                            Layout.fillWidth: true
+                            pixelSize: 12
+                            text: I18n.t("renewWarpBtn")
+                            onClicked: dnsEngine.regenerateWarpIdentity()
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: I18n.t("traySwitch")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+                        GlassSwitch {
+                            checked: dnsEngine.minimizeToTray
+                            onToggled: function(v) { dnsEngine.minimizeToTray = v; }
+                        }
+                    }
+                }
             }
         }
     }

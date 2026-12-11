@@ -12,6 +12,7 @@
 #include <netioapi.h>
 #include <wininet.h>
 #include <shlobj.h>
+#include <commdlg.h>
 #endif
 
 #include "DnsEngine.h"
@@ -428,6 +429,17 @@ void DnsEngine::loadSettings() {
     m_customSecondaryIp = s.value("Dns/customSecondary", "1.0.0.1").toString();
     m_customDohUrl = s.value("Dns/customDoh", "https://cloudflare-dns.com/dns-query").toString();
 
+    m_showLogoInOrb = s.value("General/showLogoInOrb", false).toBool();
+    const QString savedLogoPath = s.value("General/customLogoPath", "").toString();
+    if (!savedLogoPath.isEmpty() && QFileInfo::exists(savedLogoPath)) {
+        m_customLogoUrl = QUrl::fromLocalFile(savedLogoPath).toString();
+    } else {
+        const QString bundledGif = QCoreApplication::applicationDirPath() + "/assets/logo.gif";
+        if (QFileInfo::exists(bundledGif)) {
+            m_customLogoUrl = QUrl::fromLocalFile(bundledGif).toString();
+        }
+    }
+
     if (!m_profiles.isEmpty()) {
         DnsProfile &cust = m_profiles.last();
         cust.primaryIp = m_customPrimaryIp;
@@ -447,6 +459,7 @@ void DnsEngine::saveSettings() {
     s.setValue("Dns/customPrimary", m_customPrimaryIp);
     s.setValue("Dns/customSecondary", m_customSecondaryIp);
     s.setValue("Dns/customDoh", m_customDohUrl);
+    s.setValue("General/showLogoInOrb", m_showLogoInOrb);
     s.sync();
 }
 
@@ -1790,6 +1803,64 @@ void DnsEngine::regenerateWarpIdentity() {
     if (wasConnected) {
         QTimer::singleShot(350, this, &DnsEngine::connectTunnel);
     }
+}
+
+void DnsEngine::setShowLogoInOrb(bool show) {
+    if (m_showLogoInOrb == show) return;
+    m_showLogoInOrb = show;
+    saveSettings();
+    emit customLogoChanged();
+}
+
+void DnsEngine::chooseCustomLogo() {
+#ifdef _WIN32
+    wchar_t fileBuf[MAX_PATH] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = L"Görsel & Hareketli GIF (*.gif;*.png;*.jpg;*.jpeg;*.svg)\0*.gif;*.png;*.jpg;*.jpeg;*.svg\0Tüm Dosyalar (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetOpenFileNameW(&ofn)) {
+        const QString picked = QString::fromWCharArray(fileBuf);
+        if (QFileInfo::exists(picked)) {
+            QString storeDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+            if (storeDir.isEmpty()) storeDir = QDir::homePath() + "/AppData/Roaming/YuYuDev/YuYuDNS";
+            QDir().mkpath(storeDir);
+
+            const QString ext = QFileInfo(picked).suffix().toLower();
+            const QString target = storeDir + "/custom_logo." + (ext.isEmpty() ? QStringLiteral("gif") : ext);
+            if (QFileInfo(picked).absoluteFilePath() != QFileInfo(target).absoluteFilePath()) {
+                QFile::remove(target);
+                QFile::copy(picked, target);
+            }
+
+            QSettings s("YuYuDev", "YuYuDNS");
+            s.setValue("General/customLogoPath", target);
+            s.sync();
+
+            // Append cache-buster query or re-emit via empty -> file URL so AnimatedImage reloads cleanly
+            m_customLogoUrl.clear();
+            emit customLogoChanged();
+            m_customLogoUrl = QUrl::fromLocalFile(target).toString();
+            emit customLogoChanged();
+            setSystemFeedback(trMsg("Logo başarıyla güncellendi!", "Custom logo updated!"), true);
+        }
+    }
+#endif
+}
+
+void DnsEngine::resetCustomLogo() {
+    QSettings s("YuYuDev", "YuYuDNS");
+    s.remove("General/customLogoPath");
+    s.sync();
+
+    const QString bundledGif = QCoreApplication::applicationDirPath() + "/assets/logo.gif";
+    m_customLogoUrl = QFileInfo::exists(bundledGif) ? QUrl::fromLocalFile(bundledGif).toString() : QString();
+    emit customLogoChanged();
+    setSystemFeedback(trMsg("Varsayılan kalkan logosuna dönüldü.", "Restored default shield logo."), true);
 }
 
 QString DnsEngine::mapColoToCity(const QString &colo, const QString &lang) {

@@ -68,6 +68,9 @@ class DnsEngine : public QObject {
     Q_PROPERTY(QString dohTestResult READ dohTestResult NOTIFY dohTestChanged)
     Q_PROPERTY(int dohTestLatencyMs READ dohTestLatencyMs NOTIFY dohTestChanged)
 
+    Q_PROPERTY(QString customLogoUrl READ customLogoUrl NOTIFY customLogoChanged)
+    Q_PROPERTY(bool showLogoInOrb READ showLogoInOrb WRITE setShowLogoInOrb NOTIFY customLogoChanged)
+
 public:
     enum ConnectionMode {
         ModeEduroamTcpWarp = 0, // WARP HTTP/2 over TCP 443 + Windows System Proxy
@@ -129,6 +132,10 @@ public:
     QString dohTestResult() const { return m_dohTestResult; }
     int dohTestLatencyMs() const { return m_dohTestLatencyMs; }
 
+    QString customLogoUrl() const { return m_customLogoUrl; }
+    bool showLogoInOrb() const { return m_showLogoInOrb; }
+    void setShowLogoInOrb(bool show);
+
     Q_INVOKABLE void toggleConnection();
     Q_INVOKABLE void connectTunnel();
     Q_INVOKABLE void disconnectTunnel();
@@ -146,6 +153,8 @@ public:
     Q_INVOKABLE void flushDnsCache();
     Q_INVOKABLE void emergencyResetProxy();
     Q_INVOKABLE void regenerateWarpIdentity();
+    Q_INVOKABLE void chooseCustomLogo();
+    Q_INVOKABLE void resetCustomLogo();
     Q_INVOKABLE void prepareForQuit();
 
 signals:
@@ -164,6 +173,7 @@ signals:
     void systemAdapterChanged();
     void systemActionChanged();
     void dohTestChanged();
+    void customLogoChanged();
 
 private:
     void initProfiles();
@@ -237,6 +247,9 @@ private:
     bool m_dohTestRunning = false;
     QString m_dohTestResult;
     int m_dohTestLatencyMs = -1;
+
+    QString m_customLogoUrl;
+    bool m_showLogoInOrb = false;
 
     int m_sessionCounter = 0;
     bool m_verifying = false;

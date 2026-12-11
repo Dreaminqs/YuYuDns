@@ -52,10 +52,6 @@ qt_add_qml_module(YuYuDNS
         qml/Main.qml
         qml/Theme.qml
         qml/I18n.qml
-        qml/components/Sidebar.qml
-        qml/views/ShieldView.qml
-        qml/views/DnsProfilesView.qml
-        qml/views/SettingsView.qml
 )
 
 set_target_properties(YuYuDNS PROPERTIES
@@ -73,6 +69,7 @@ target_link_libraries(YuYuDNS PRIVATE
     iphlpapi
     ws2_32
     wininet
+    comdlg32
     dwmapi
     advapi32
     shell32
