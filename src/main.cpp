@@ -38,9 +38,9 @@ struct WINDOWCOMPOSITIONATTRIBDATA {
 
 using SetWindowCompositionAttributeFn = BOOL(WINAPI *)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 
-// Returns true if native Windows 11 Desktop Acrylic (DWMSBT_TRANSIENTWINDOW) was enabled
-static bool applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
-    if (!hwnd) return false;
+// Uses SetWindowCompositionAttribute Acrylic so transparency & Gaussian blur stay 100% identical in both Windowed and Maximized states
+static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
+    if (!hwnd) return;
 
     BOOL useDark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
@@ -48,22 +48,17 @@ static bool applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximize
     int cornerPref = isMaximized ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
-    const MARGINS sheetOfGlass = {-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd, &sheetOfGlass);
+    // Disable DWM extended frame & system backdrop so Windows 11 never draws ghost caption glyphs or disables transparency when maximized
+    const MARGINS zeroMargins = {0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &zeroMargins);
+    int noSystemBackdrop = 1; // DWMSBT_NONE
+    DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &noSystemBackdrop, sizeof(noSystemBackdrop));
 
-    // Prefer official Windows 11 hardware-accelerated Desktop Acrylic (zero drag lag + full Aero Snap support)
-    int backdropType = 3; // DWMSBT_TRANSIENTWINDOW (Acrylic)
-    HRESULT hr = DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &backdropType, sizeof(backdropType));
-    if (SUCCEEDED(hr)) {
-        return true;
-    }
-
-    // Fallback for Windows 10: SetWindowCompositionAttribute Acrylic
     HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
-    if (!hUser32) return false;
+    if (!hUser32) return;
     auto setWca = reinterpret_cast<SetWindowCompositionAttributeFn>(
         GetProcAddress(hUser32, "SetWindowCompositionAttribute"));
-    if (!setWca) return false;
+    if (!setWca) return;
 
     int alphaByte = static_cast<int>(opacity01 * 210.0);
     if (alphaByte < 45) alphaByte = 45;
@@ -79,7 +74,6 @@ static bool applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximize
     data.pvData = &accent;
     data.cbData = sizeof(accent);
     setWca(hwnd, &data);
-    return false;
 }
 
 class FramelessSnapEventFilter : public QAbstractNativeEventFilter {
@@ -96,7 +90,6 @@ public:
 
         switch (msg->message) {
         case WM_NCCALCSIZE: {
-            // Remove standard Win32 non-client caption/frame while keeping WS_THICKFRAME | WS_MAXIMIZEBOX for Aero Snap
             if (msg->wParam == TRUE) {
                 auto *ncp = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
                 if (IsZoomed(targetHwnd)) {
@@ -113,7 +106,6 @@ public:
         }
 
         case WM_NCACTIVATE: {
-            // Prevent legacy non-client frame repaint flicker on focus change
             if (result) *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, -1);
             return true;
         }
@@ -149,7 +141,7 @@ public:
             const bool zoomed = (IsZoomed(targetHwnd) != FALSE);
             const int border = zoomed ? 0 : static_cast<int>(6 * dpr);
             const int titleBarH = static_cast<int>(48 * dpr);
-            const int rightButtonsW = static_cast<int>(148 * dpr); // 3 * 48px QML window buttons
+            const int rightButtonsW = static_cast<int>(148 * dpr);
 
             if (!zoomed) {
                 const bool onLeft   = (pt.x >= 0 && pt.x < border);
@@ -167,8 +159,6 @@ public:
                 if (onBottom)            { if (result) *result = HTBOTTOM;      return true; }
             }
 
-            // Native HTCAPTION over the custom 48px QML header bar (excluding Minimize/Maximize/Close buttons)
-            // Enables dragging to top edge for Aero Snap Maximize, left/right half-snap, and double-click maximize!
             if (pt.y >= border && pt.y < titleBarH && pt.x >= border && pt.x < (w - rightButtonsW)) {
                 if (result) *result = HTCAPTION;
                 return true;
@@ -184,8 +174,9 @@ public:
                 if (tray) {
                     tray->syncNativeZoomState(maxNow);
                 }
-                int cornerPref = maxNow ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
-                DwmSetWindowAttribute(targetHwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
+                if (dns) {
+                    applyWindowsAcrylicBlur(targetHwnd, dns->glassOpacity(), maxNow);
+                }
             }
             break;
         }
@@ -279,31 +270,28 @@ int main(int argc, char *argv[]) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
             mainHwnd = reinterpret_cast<HWND>(win->winId());
 
-            // 1. Install WM_NCCALCSIZE + WM_NCHITTEST filter BEFORE enabling native Aero Snap styles
+            // 1. Install WM_NCCALCSIZE + WM_NCHITTEST filter first
             snapFilter.targetHwnd = mainHwnd;
             snapFilter.win = win;
             snapFilter.dns = &dnsEngine;
             snapFilter.tray = &trayManager;
             app.installNativeEventFilter(&snapFilter);
 
-            // 2. Enable native Aero Snap, Taskbar Minimize/Restore-to-Maximized, and Edge Resizing styles
+            // 2. Enable Aero Snap styles WITHOUT WS_SYSMENU (so DWM caption button bounds width == 0, zero duplicate glyphs!)
             RECT initRc{};
             GetWindowRect(mainHwnd, &initRc);
             const int initW = initRc.right - initRc.left;
             const int initH = initRc.bottom - initRc.top;
 
             LONG_PTR style = GetWindowLongPtrW(mainHwnd, GWL_STYLE);
-            style &= ~WS_POPUP;
-            style |= (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            style &= ~(WS_POPUP | WS_SYSMENU);
+            style |= (WS_OVERLAPPED | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
             SetWindowLongPtrW(mainHwnd, GWL_STYLE, style);
             SetWindowPos(mainHwnd, nullptr, initRc.left, initRc.top, initW, initH,
                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-            // 3. Enable Windows 11 Desktop Acrylic (adjusting QML overlay tint so DWM + QML don't double-darken)
-            const bool usedWin11Backdrop = applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
-            if (usedWin11Backdrop) {
-                dnsEngine.setGlassOpacity(0.38);
-            }
+            // 3. Apply uniform frosted Acrylic blur (same transparency in both windowed and maximized)
+            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
 
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());

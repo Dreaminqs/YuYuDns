@@ -430,9 +430,9 @@ void DnsEngine::loadSettings() {
     m_customDohUrl = s.value("Dns/customDoh", "https://cloudflare-dns.com/dns-query").toString();
 
     m_showLogoInOrb = s.value("General/showLogoInOrb", false).toBool();
-    if (s.value("General/glassRev", 1).toInt() < 4) {
+    if (s.value("General/glassRev", 1).toInt() < 5) {
         s.setValue("General/glassOpacity", 0.62);
-        s.setValue("General/glassRev", 4);
+        s.setValue("General/glassRev", 5);
     }
     m_glassOpacity = 0.62;
     const QString savedLogoPath = s.value("General/customLogoPath", "").toString();
