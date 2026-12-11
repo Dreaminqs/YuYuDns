@@ -177,7 +177,7 @@ ApplicationWindow {
         clip: true
 
         // ───────────────────────────────────────────────────────────────────
-        // 1. Top Title Bar (48px)
+        // 1. Top Title Bar (48px - Native Aero Snap HTCAPTION handled in Win32)
         // ───────────────────────────────────────────────────────────────────
         Rectangle {
             id: topBar
@@ -186,38 +186,6 @@ ApplicationWindow {
             anchors.right: parent.right
             height: 48
             color: Theme.barBg
-
-            // Drag & Double-Click Maximize Area (does not overlap window buttons)
-            MouseArea {
-                id: titleDragArea
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                anchors.left: parent.left
-                anchors.right: winControlsRow.left
-                acceptedButtons: Qt.LeftButton
-                property real pressX: 0
-                property real pressY: 0
-                property bool dragStarted: false
-
-                onPressed: function(mouse) {
-                    pressX = mouse.x;
-                    pressY = mouse.y;
-                    dragStarted = false;
-                }
-                onPositionChanged: function(mouse) {
-                    if (!pressed || dragStarted) return;
-                    if (Math.abs(mouse.x - pressX) > 5 || Math.abs(mouse.y - pressY) > 5) {
-                        dragStarted = true;
-                        if (trayManager.windowMaximized) {
-                            trayManager.toggleMaximizeWindow();
-                        }
-                        window.startSystemMove();
-                    }
-                }
-                onDoubleClicked: {
-                    trayManager.toggleMaximizeWindow();
-                }
-            }
 
             // Left Brand Logo Badge (36x36 Frosted Avatar Pill) + Title
             Row {

@@ -209,8 +209,29 @@ void TrayManager::setTargetWindow(QWindow *window) {
     });
 }
 
+void TrayManager::syncNativeZoomState(bool zoomed) {
+    m_wasMaximized = zoomed;
+    if (m_isMaximized != zoomed) {
+        m_isMaximized = zoomed;
+        emit windowMaximizedChanged();
+    }
+#ifdef _WIN32
+    if (m_targetWindow) {
+        updateDwmCorners(m_targetWindow, zoomed);
+    }
+#endif
+}
+
 void TrayManager::minimizeWindow() {
     if (!m_targetWindow) return;
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(m_targetWindow->winId());
+    if (hwnd) {
+        m_wasMaximized = (IsZoomed(hwnd) != FALSE) || m_isMaximized;
+        ShowWindow(hwnd, SW_MINIMIZE);
+        return;
+    }
+#endif
     if (m_targetWindow->visibility() == QWindow::Maximized || m_isMaximized) {
         m_wasMaximized = true;
     }
@@ -219,50 +240,54 @@ void TrayManager::minimizeWindow() {
 
 void TrayManager::toggleMaximizeWindow() {
     if (!m_targetWindow) return;
-    if (m_targetWindow->visibility() == QWindow::Maximized || m_isMaximized) {
-        m_wasMaximized = false;
-        if (m_isMaximized) {
-            m_isMaximized = false;
-            emit windowMaximizedChanged();
-        }
 #ifdef _WIN32
-        updateDwmCorners(m_targetWindow, false);
+    HWND hwnd = reinterpret_cast<HWND>(m_targetWindow->winId());
+    if (hwnd) {
+        const bool zoomed = (IsZoomed(hwnd) != FALSE);
+        updateDwmCorners(m_targetWindow, !zoomed);
+        ShowWindow(hwnd, zoomed ? SW_RESTORE : SW_MAXIMIZE);
+        syncNativeZoomState(!zoomed);
+        return;
+    }
 #endif
+    if (m_targetWindow->visibility() == QWindow::Maximized || m_isMaximized) {
+        syncNativeZoomState(false);
         m_targetWindow->showNormal();
     } else {
-        m_wasMaximized = true;
-        if (!m_isMaximized) {
-            m_isMaximized = true;
-            emit windowMaximizedChanged();
-        }
-#ifdef _WIN32
-        updateDwmCorners(m_targetWindow, true);
-#endif
+        syncNativeZoomState(true);
         m_targetWindow->showMaximized();
     }
 }
 
 void TrayManager::restoreTargetWindow() {
     if (!m_targetWindow) return;
-    if (m_wasMaximized) {
 #ifdef _WIN32
-        updateDwmCorners(m_targetWindow, true);
+    HWND hwnd = reinterpret_cast<HWND>(m_targetWindow->winId());
+    if (hwnd) {
+        if (!m_targetWindow->isVisible()) {
+            m_targetWindow->show();
+        }
+        if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else if (m_wasMaximized && !IsZoomed(hwnd)) {
+            ShowWindow(hwnd, SW_MAXIMIZE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+        syncNativeZoomState(IsZoomed(hwnd) != FALSE);
+        m_targetWindow->raise();
+        m_targetWindow->requestActivate();
+        return;
+    }
 #endif
+    if (m_wasMaximized) {
         m_targetWindow->showMaximized();
     } else {
-#ifdef _WIN32
-        updateDwmCorners(m_targetWindow, false);
-#endif
         m_targetWindow->showNormal();
     }
     m_targetWindow->raise();
     m_targetWindow->requestActivate();
-#ifdef _WIN32
-    HWND hwnd = reinterpret_cast<HWND>(m_targetWindow->winId());
-    if (hwnd) {
-        SetForegroundWindow(hwnd);
-    }
-#endif
 }
 
 #ifdef _WIN32

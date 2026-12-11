@@ -78,10 +78,11 @@ target_link_libraries(YuYuDNS PRIVATE
 )
 
 if(MSVC)
-    add_compile_options(/utf-8 /Oi /Ot /GF /Gy)
-    add_link_options(
+    target_compile_options(YuYuDNS PRIVATE /utf-8 /Oi /Ot /GF /Gy)
+    target_link_options(YuYuDNS PRIVATE
         /OPT:REF
         /OPT:ICF
+        /MANIFEST:EMBED
         "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
     )
 endif()

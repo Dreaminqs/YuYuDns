@@ -34,6 +34,7 @@ public:
     Q_INVOKABLE void minimizeWindow();
     Q_INVOKABLE void toggleMaximizeWindow();
     Q_INVOKABLE void restoreTargetWindow();
+    void syncNativeZoomState(bool zoomed);
 
     void setTargetWindow(QWindow *window);
     void setCustomIconSource(const QString &localUrlOrPath);

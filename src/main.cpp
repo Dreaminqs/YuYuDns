@@ -13,6 +13,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <windowsx.h>
 #include <dwmapi.h>
 #endif
 
@@ -37,8 +38,9 @@ struct WINDOWCOMPOSITIONATTRIBDATA {
 
 using SetWindowCompositionAttributeFn = BOOL(WINAPI *)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 
-static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
-    if (!hwnd) return;
+// Returns true if native Windows 11 Desktop Acrylic (DWMSBT_TRANSIENTWINDOW) was enabled
+static bool applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
+    if (!hwnd) return false;
 
     BOOL useDark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
@@ -46,11 +48,22 @@ static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximize
     int cornerPref = isMaximized ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
+    const MARGINS sheetOfGlass = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(hwnd, &sheetOfGlass);
+
+    // Prefer official Windows 11 hardware-accelerated Desktop Acrylic (zero drag lag + full Aero Snap support)
+    int backdropType = 3; // DWMSBT_TRANSIENTWINDOW (Acrylic)
+    HRESULT hr = DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &backdropType, sizeof(backdropType));
+    if (SUCCEEDED(hr)) {
+        return true;
+    }
+
+    // Fallback for Windows 10: SetWindowCompositionAttribute Acrylic
     HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
-    if (!hUser32) return;
+    if (!hUser32) return false;
     auto setWca = reinterpret_cast<SetWindowCompositionAttributeFn>(
         GetProcAddress(hUser32, "SetWindowCompositionAttribute"));
-    if (!setWca) return;
+    if (!setWca) return false;
 
     int alphaByte = static_cast<int>(opacity01 * 210.0);
     if (alphaByte < 45) alphaByte = 45;
@@ -66,11 +79,13 @@ static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximize
     data.pvData = &accent;
     data.cbData = sizeof(accent);
     setWca(hwnd, &data);
+    return false;
 }
 
-class FramelessWorkAreaFilter : public QAbstractNativeEventFilter {
+class FramelessSnapEventFilter : public QAbstractNativeEventFilter {
 public:
     HWND targetHwnd = nullptr;
+    QQuickWindow *win = nullptr;
     DnsEngine *dns = nullptr;
     TrayManager *tray = nullptr;
 
@@ -79,8 +94,31 @@ public:
         auto *msg = static_cast<MSG *>(message);
         if (!msg || msg->hwnd != targetHwnd) return false;
 
-        // Constrain maximized frameless window to monitor work area so the Windows Taskbar stays visible
-        if (msg->message == WM_GETMINMAXINFO) {
+        switch (msg->message) {
+        case WM_NCCALCSIZE: {
+            // Remove standard Win32 non-client caption/frame while keeping WS_THICKFRAME | WS_MAXIMIZEBOX for Aero Snap
+            if (msg->wParam == TRUE) {
+                auto *ncp = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
+                if (IsZoomed(targetHwnd)) {
+                    HMONITOR hMon = MonitorFromWindow(targetHwnd, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(MONITORINFO);
+                    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+                        ncp->rgrc[0] = mi.rcWork;
+                    }
+                }
+            }
+            if (result) *result = 0;
+            return true;
+        }
+
+        case WM_NCACTIVATE: {
+            // Prevent legacy non-client frame repaint flicker on focus change
+            if (result) *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, -1);
+            return true;
+        }
+
+        case WM_GETMINMAXINFO: {
             auto *mmi = reinterpret_cast<MINMAXINFO *>(msg->lParam);
             HMONITOR hMon = MonitorFromWindow(targetHwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{};
@@ -91,16 +129,68 @@ public:
                 mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
                 mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
             }
+            const double dpr = win ? win->devicePixelRatio() : 1.0;
+            mmi->ptMinTrackSize.x = static_cast<LONG>(900 * dpr);
+            mmi->ptMinTrackSize.y = static_cast<LONG>(650 * dpr);
             if (result) *result = 0;
             return true;
         }
 
-        // Refresh DWM Acrylic surface cleanly when restoring or maximizing from taskbar
-        if (msg->message == WM_SIZE && (msg->wParam == SIZE_RESTORED || msg->wParam == SIZE_MAXIMIZED)) {
-            if (dns) {
-                const bool maxNow = (msg->wParam == SIZE_MAXIMIZED) || (tray && tray->isWindowMaximized());
-                applyWindowsAcrylicBlur(targetHwnd, dns->glassOpacity(), maxNow);
+        case WM_NCHITTEST: {
+            POINT pt = { GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam) };
+            ScreenToClient(targetHwnd, &pt);
+
+            RECT rc{};
+            GetClientRect(targetHwnd, &rc);
+            const int w = rc.right - rc.left;
+            const int h = rc.bottom - rc.top;
+            const double dpr = win ? win->devicePixelRatio() : 1.0;
+
+            const bool zoomed = (IsZoomed(targetHwnd) != FALSE);
+            const int border = zoomed ? 0 : static_cast<int>(6 * dpr);
+            const int titleBarH = static_cast<int>(48 * dpr);
+            const int rightButtonsW = static_cast<int>(148 * dpr); // 3 * 48px QML window buttons
+
+            if (!zoomed) {
+                const bool onLeft   = (pt.x >= 0 && pt.x < border);
+                const bool onRight  = (pt.x <= w && pt.x > w - border);
+                const bool onTop    = (pt.y >= 0 && pt.y < border);
+                const bool onBottom = (pt.y <= h && pt.y > h - border);
+
+                if (onTop && onLeft)     { if (result) *result = HTTOPLEFT;     return true; }
+                if (onTop && onRight)    { if (result) *result = HTTOPRIGHT;    return true; }
+                if (onBottom && onLeft)  { if (result) *result = HTBOTTOMLEFT;  return true; }
+                if (onBottom && onRight) { if (result) *result = HTBOTTOMRIGHT; return true; }
+                if (onLeft)              { if (result) *result = HTLEFT;        return true; }
+                if (onRight)             { if (result) *result = HTRIGHT;       return true; }
+                if (onTop)               { if (result) *result = HTTOP;         return true; }
+                if (onBottom)            { if (result) *result = HTBOTTOM;      return true; }
             }
+
+            // Native HTCAPTION over the custom 48px QML header bar (excluding Minimize/Maximize/Close buttons)
+            // Enables dragging to top edge for Aero Snap Maximize, left/right half-snap, and double-click maximize!
+            if (pt.y >= border && pt.y < titleBarH && pt.x >= border && pt.x < (w - rightButtonsW)) {
+                if (result) *result = HTCAPTION;
+                return true;
+            }
+
+            if (result) *result = HTCLIENT;
+            return true;
+        }
+
+        case WM_SIZE: {
+            if (msg->wParam == SIZE_MAXIMIZED || msg->wParam == SIZE_RESTORED) {
+                const bool maxNow = (msg->wParam == SIZE_MAXIMIZED) || (IsZoomed(targetHwnd) != FALSE);
+                if (tray) {
+                    tray->syncNativeZoomState(maxNow);
+                }
+                int cornerPref = maxNow ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
+                DwmSetWindowAttribute(targetHwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
+            }
+            break;
+        }
+        default:
+            break;
         }
         return false;
     }
@@ -183,28 +273,42 @@ int main(int argc, char *argv[]) {
     engine.loadFromModule("YuYuDNS", "Main");
 
 #ifdef _WIN32
-    static FramelessWorkAreaFilter workAreaFilter;
+    static FramelessSnapEventFilter snapFilter;
     HWND mainHwnd = nullptr;
     if (!engine.rootObjects().isEmpty()) {
         if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
             mainHwnd = reinterpret_cast<HWND>(win->winId());
-            // Ensure WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU are NOT forcing a native white caption,
-            // while WM_GETMINMAXINFO + TrayManager handle work-area maximize and taskbar restore cleanly.
-            workAreaFilter.targetHwnd = mainHwnd;
-            workAreaFilter.dns = &dnsEngine;
-            workAreaFilter.tray = &trayManager;
-            app.installNativeEventFilter(&workAreaFilter);
 
-            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
+            // 1. Install WM_NCCALCSIZE + WM_NCHITTEST filter BEFORE enabling native Aero Snap styles
+            snapFilter.targetHwnd = mainHwnd;
+            snapFilter.win = win;
+            snapFilter.dns = &dnsEngine;
+            snapFilter.tray = &trayManager;
+            app.installNativeEventFilter(&snapFilter);
+
+            // 2. Enable native Aero Snap, Taskbar Minimize/Restore-to-Maximized, and Edge Resizing styles
+            RECT initRc{};
+            GetWindowRect(mainHwnd, &initRc);
+            const int initW = initRc.right - initRc.left;
+            const int initH = initRc.bottom - initRc.top;
+
+            LONG_PTR style = GetWindowLongPtrW(mainHwnd, GWL_STYLE);
+            style &= ~WS_POPUP;
+            style |= (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+            SetWindowLongPtrW(mainHwnd, GWL_STYLE, style);
+            SetWindowPos(mainHwnd, nullptr, initRc.left, initRc.top, initW, initH,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+            // 3. Enable Windows 11 Desktop Acrylic (adjusting QML overlay tint so DWM + QML don't double-darken)
+            const bool usedWin11Backdrop = applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
+            if (usedWin11Backdrop) {
+                dnsEngine.setGlassOpacity(0.38);
+            }
+
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
         }
     }
-    QObject::connect(&dnsEngine, &DnsEngine::glassOpacityChanged, &app, [&dnsEngine, &trayManager, mainHwnd]() {
-        if (mainHwnd) {
-            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), trayManager.isWindowMaximized());
-        }
-    });
 #endif
     QObject::connect(&dnsEngine, &DnsEngine::customLogoChanged, &trayManager, [&]() {
         trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
