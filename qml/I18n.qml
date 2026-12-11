@@ -30,8 +30,10 @@ QtObject {
             "notConnected": "Bağlı Değil",
 
             "modeSectionTitle": "Bağlantı & Tünel Mimarisi",
-            "modeEduroamTitle": "Eduroam & Tarayıcı Kalkanı (TCP 443 HTTP/2)",
-            "modeEduroamDesc": "Okul/yurt ağlarındaki UDP engellerini standart HTTPS portu (TCP 443) üzerinden aşar. Tarayıcılarda anime/video siteleri ve Discord sorunsuz açılır.",
+            "modeFullTunTitle": "Tam Sistem Oyun & Eduroam Kalkanı (WinTun + TCP 443 HTTP/2)",
+            "modeFullTunDesc": "ÖNERİLEN: Oyunlar (TCP + UDP), Steam, Riot, Discord Ses ve Firefox/Chrome dahil TÜM sistem trafiğini ve DNS'i tek bir HTTPS (TCP 443) tünelinden geçirir. WinDivert içermez, EAC uyumludur (UAC Yönetici izni ister).",
+            "modeEduroamTitle": "Sadece Tarayıcı & Uygulama Proxy Kalkanı (TCP 443 HTTP/2)",
+            "modeEduroamDesc": "Yönetici izni istemeden Chrome, Edge, Firefox ve Discord masaüstü trafiğini TCP 443 üzerinden geçirir (oyunların UDP paketlerini kapsamaz; Firefox'ta Windscribe vb. proxy eklentisi varsa kapatılmalıdır).",
             "modeQuicTitle": "Hızlı QUIC Modu (UDP 443 HTTP/3)",
             "modeQuicDesc": "Ev internetinde en düşük gecikmeli MASQUE protokolü. UDP engeli algılanırsa otomatik olarak TCP 443 Eduroam moduna geçer.",
             "modeLocalTitle": "Sadece Yerel DoH & Proxy (Sistem Proxy Değişmez)",
@@ -69,7 +71,7 @@ QtObject {
             "settingsTitle": "Araçlar, Tanılama & Ayarlar",
             "settingsSubtitle": "Anti-Cheat uyumluluk durumu, ağ sıfırlama araçları ve yerel port yapılandırması.",
             "eacCardTitle": "Anti-Cheat & Oyun Uyumluluk Raporu",
-            "eacCardDesc": "• WinDivert / Kernel Sürücüsü: KULLANILMIYOR (%100 Temiz)\n• Easy Anti-Cheat (EAC), BattlEye, Riot Vanguard: TAM UYUMLU\n• Oyun İçi Ping Etkisi: 0 ms (UDP oyun trafiği proxy'ye girmez, doğrudan bağlanır)",
+            "eacCardDesc": "• WinDivert / Paket Enjeksiyon Sürücüsü: KULLANILMIYOR (%100 Temiz)\n• Tam Sistem Modu: Resmi WireGuard / Microsoft imzalı WinTun sanal ağ adaptörü kullanır (Cloudflare 1.1.1.1 ile aynı; EAC, BattlEye ve Riot Vanguard tam uyumludur)\n• Eduroam Oyun Desteği: Oyunların engellenen UDP/TCP portlarını TCP 443 (HTTPS) tüneli içinden geçirerek kampüs ağında oyunlara girişi açar",
 
             "toolsCardTitle": "Hızlı Ağ Onarım Araçları",
             "flushDnsBtn": "DNS Önbelleğini Temizle (Flush DNS)",
@@ -111,8 +113,10 @@ QtObject {
             "notConnected": "Disconnected",
 
             "modeSectionTitle": "Connection & Tunnel Architecture",
-            "modeEduroamTitle": "Eduroam & Browser Shield (TCP 443 HTTP/2)",
-            "modeEduroamDesc": "Routes through standard HTTPS port TCP 443 to pass strict campus UDP firewalls. Unlocks browser video streaming and Discord seamlessly.",
+            "modeFullTunTitle": "Full-System Game & Eduroam Shield (WinTun + TCP 443 HTTP/2)",
+            "modeFullTunDesc": "RECOMMENDED: Tunnels ALL system traffic — Games (TCP + UDP), Steam, Discord Voice, Firefox/Chrome, and DNS — inside TCP 443 HTTPS. No WinDivert, 100% EAC-safe (prompts UAC once).",
+            "modeEduroamTitle": "Browser & App Proxy Shield Only (TCP 443 HTTP/2)",
+            "modeEduroamDesc": "No admin prompt; routes browsers and Discord desktop via TCP 443 system proxy (does not route UDP games; disable conflicting browser proxy extensions like Windscribe).",
             "modeQuicTitle": "Fast QUIC Mode (UDP 443 HTTP/3)",
             "modeQuicDesc": "Lowest-latency MASQUE over QUIC for home networks. Automatically falls back to TCP 443 if campus UDP blocking is detected.",
             "modeLocalTitle": "Local DoH & Proxy Only (No System Proxy)",
@@ -150,7 +154,7 @@ QtObject {
             "settingsTitle": "Tools, Diagnostics & Settings",
             "settingsSubtitle": "Anti-Cheat compatibility verification, network recovery utilities, and local listener ports.",
             "eacCardTitle": "Anti-Cheat & Gaming Compatibility Report",
-            "eacCardDesc": "• WinDivert / Kernel Drivers: NONE (100% Pure User-Mode)\n• Easy Anti-Cheat (EAC), BattlEye, Riot Vanguard: FULLY COMPATIBLE\n• In-Game Ping Overhead: 0 ms (UDP game packets connect directly without proxy)",
+            "eacCardDesc": "• WinDivert / Packet-Tampering Drivers: NONE (100% Clean)\n• Full-System Mode: Uses official WireGuard / Microsoft-signed WinTun adapter (same as Cloudflare 1.1.1.1; fully compatible with EAC, BattlEye, and Riot Vanguard)\n• Campus Gaming: Encapsulates blocked UDP/TCP game ports over TCP 443 HTTPS so online games connect on Eduroam",
 
             "toolsCardTitle": "Quick Network Repair Tools",
             "flushDnsBtn": "Flush Windows DNS Cache",

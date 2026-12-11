@@ -280,6 +280,7 @@ Item {
 
                     Repeater {
                         model: [
+                            { modeVal: 3, titleKey: "modeFullTunTitle", descKey: "modeFullTunDesc" },
                             { modeVal: 0, titleKey: "modeEduroamTitle", descKey: "modeEduroamDesc" },
                             { modeVal: 1, titleKey: "modeQuicTitle",    descKey: "modeQuicDesc" },
                             { modeVal: 2, titleKey: "modeLocalTitle",   descKey: "modeLocalDesc" }

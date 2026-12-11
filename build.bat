@@ -15,6 +15,7 @@ if not exist build\assets mkdir build\assets >nul 2>&1
 copy /Y assets\logo.png build\assets\ >nul 2>&1
 copy /Y assets\app.ico build\assets\ >nul 2>&1
 if exist bin\usque.exe copy /Y bin\usque.exe build\usque.exe >nul 2>&1
+if exist bin\wintun.dll copy /Y bin\wintun.dll build\wintun.dll >nul 2>&1
 
 echo === Deploying Qt 6 Runtime ===
 "C:\Qt\6.8.2\msvc2022_64\bin\windeployqt.exe" --release --no-translations --compiler-runtime --qmldir qml build\YuYuDNS.exe
