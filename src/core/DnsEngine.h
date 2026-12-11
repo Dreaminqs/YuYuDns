@@ -70,10 +70,10 @@ class DnsEngine : public QObject {
 
 public:
     enum ConnectionMode {
-        ModeEduroamTcpWarp = 0, // WARP HTTP/2 over TCP 443 + Windows System Proxy (Eduroam & EAC-Safe)
-        ModeQuickUdpWarp   = 1, // WARP HTTP/3 over UDP 443 QUIC + Windows System Proxy (Auto-fallbacks to TCP 443)
-        ModeLocalDohOnly   = 2, // Local DoH (127.0.0.1:5353) + Local WARP Proxy (127.0.0.1:40808) without System Proxy
-        ModeFullSystemTun  = 3  // WinTun adapter + MASQUE HTTP/2 (TCP 443): all apps, games (TCP+UDP) and DNS
+        ModeEduroamTcpWarp = 0, // WARP HTTP/2 over TCP 443 + Windows System Proxy
+        ModeQuickUdpWarp   = 1, // WARP HTTP/3 over UDP 443 QUIC + Windows System Proxy
+        ModeLocalDohOnly   = 2, // Local DoH (127.0.0.1:5353) + Local WARP Proxy (127.0.0.1:40808)
+        ModeFullSystemTun  = 3  // Native WinTun Layer-3 Adapter + MASQUE HTTP/2 (TCP 443): Games + All Browsers + DNS
     };
     Q_ENUM(ConnectionMode)
 
@@ -169,21 +169,18 @@ private:
     void initProfiles();
     void loadSettings();
     void saveSettings();
-    void recoverDirtyProxyIfNeeded();
+    void recoverDirtyNetworkIfNeeded();
 
     QString findUsqueExecutable() const;
     QString usqueConfigPath() const;
     void startUsqueFlow(bool forceHttp2Fallback = false);
     void launchForMode(const QString &exePath, const QString &configPath, int session, bool useHttp2);
-    void launchTunRunner(const QString &exePath, const QString &configPath, int session);
-    void pollTunState();
-    void verifyTunDirect(int session, int attempt);
-    void requestTunStop();
-    QString tunDir() const;
-    QString tunFile(const QString &prefix, const QString &ext) const;
-    QString readTunLogTail() const;
     void launchUsqueProcess(const QString &exePath, const QString &configPath, int session, bool useHttp2);
+    void launchNativeTunProcess(const QString &exePath, const QString &configPath, int session);
+    bool configureNativeTunRoutesAndDns(const QString &endpointIp, const QString &dns1, const QString &dns2);
+    void teardownNativeTunRoutesAndDns();
     void verifyTunnel(int session, int attempt, bool usedHttp2);
+    void verifyTunDirect(int session, int attempt);
     void stopUsqueProcess();
 
     void applyWindowsSystemProxy(bool enable);
@@ -207,10 +204,11 @@ private:
     QString m_statusText;
     QString m_uptimeString = "00:00:00";
 
-    int m_connectionMode = ModeEduroamTcpWarp;
+    int m_connectionMode = ModeFullSystemTun;
     bool m_bypassCampusDomains = true;
     bool m_minimizeToTray = true;
     bool m_systemProxyAppliedByUs = false;
+    bool m_tunRoutesApplied = false;
 
     int m_proxyPort = 40808;
     int m_dohPort = 5353;
@@ -245,11 +243,11 @@ private:
     QProcess *m_usqueProc = nullptr;
     QProcess *m_regProc = nullptr;
 
-    QTimer *m_tunPollTimer = nullptr;
-    bool m_tunRunnerActive = false;
-    int m_tunSession = -1;
-    int m_tunPollTicks = 0;
-    QString m_tunToken;
+    quint64 m_savedPhysLuidValue = 0;
+    quint32 m_savedPhysNextHopIpv4 = 0;
+    QString m_savedPhysGuidStr;
+    QString m_savedPhysStaticDns;
+    QString m_savedEndpointIp;
 
     QTimer *m_uptimeTimer = nullptr;
     QTimer *m_keepaliveTimer = nullptr;

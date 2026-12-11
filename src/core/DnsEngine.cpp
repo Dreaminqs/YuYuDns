@@ -1,3 +1,19 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+#include <wininet.h>
+#include <shlobj.h>
+#endif
+
 #include "DnsEngine.h"
 
 #include <QCoreApplication>
@@ -16,12 +32,170 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantMap>
 
 #ifdef _WIN32
-#include <windows.h>
-#include <wininet.h>
-#include <shellapi.h>
+namespace {
+
+struct PhysicalRouteInfo {
+    bool valid = false;
+    NET_LUID luid{};
+    GUID guid{};
+    IN_ADDR gatewayIpv4{};
+    QString friendlyName;
+    QString currentDnsList;
+};
+
+static QString ipv4ToString(const IN_ADDR &addr) {
+    char buf[INET_ADDRSTRLEN] = {};
+    if (inet_ntop(AF_INET, const_cast<IN_ADDR *>(&addr), buf, sizeof(buf))) {
+        return QString::fromLatin1(buf);
+    }
+    return QString();
+}
+
+static bool findBestPhysicalDefaultRoute(PhysicalRouteInfo &outInfo) {
+    outInfo = PhysicalRouteInfo{};
+
+    PMIB_IPFORWARD_TABLE2 pTable = nullptr;
+    if (GetIpForwardTable2(AF_INET, &pTable) != NO_ERROR || !pTable) {
+        return false;
+    }
+
+    ULONG bestMetric = 0xFFFFFFFF;
+    bool found = false;
+    NET_LUID bestLuid{};
+    IN_ADDR bestGw{};
+
+    for (ULONG i = 0; i < pTable->NumEntries; ++i) {
+        const MIB_IPFORWARD_ROW2 &row = pTable->Table[i];
+        if (row.DestinationPrefix.Prefix.si_family != AF_INET) continue;
+        if (row.DestinationPrefix.PrefixLength != 0) continue;
+        if (row.NextHop.Ipv4.sin_addr.S_un.S_addr == 0) continue;
+
+        wchar_t aliasBuf[NDIS_IF_MAX_STRING_SIZE + 1] = {};
+        if (ConvertInterfaceLuidToAlias(&row.InterfaceLuid, aliasBuf, NDIS_IF_MAX_STRING_SIZE + 1) == NO_ERROR) {
+            const QString alias = QString::fromWCharArray(aliasBuf);
+            if (alias.compare("YuYuDNS", Qt::CaseInsensitive) == 0) continue;
+        }
+
+        MIB_IPINTERFACE_ROW ifRow{};
+        InitializeIpInterfaceEntry(&ifRow);
+        ifRow.Family = AF_INET;
+        ifRow.InterfaceLuid = row.InterfaceLuid;
+        ULONG combined = row.Metric;
+        if (GetIpInterfaceEntry(&ifRow) == NO_ERROR) {
+            combined += ifRow.Metric;
+        }
+
+        if (!found || combined < bestMetric) {
+            found = true;
+            bestMetric = combined;
+            bestLuid = row.InterfaceLuid;
+            bestGw = row.NextHop.Ipv4.sin_addr;
+        }
+    }
+    FreeMibTable(pTable);
+
+    if (!found) return false;
+
+    GUID guid{};
+    if (ConvertInterfaceLuidToGuid(&bestLuid, &guid) != NO_ERROR) {
+        return false;
+    }
+
+    outInfo.valid = true;
+    outInfo.luid = bestLuid;
+    outInfo.guid = guid;
+    outInfo.gatewayIpv4 = bestGw;
+
+    ULONG bufLen = 32768;
+    QByteArray addrBuf(static_cast<int>(bufLen), 0);
+    auto *pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(addrBuf.data());
+    DWORD rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, nullptr, pAddresses, &bufLen);
+    if (rc == ERROR_BUFFER_OVERFLOW) {
+        addrBuf.resize(static_cast<int>(bufLen));
+        pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(addrBuf.data());
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, nullptr, pAddresses, &bufLen);
+    }
+
+    if (rc == NO_ERROR) {
+        for (auto *curr = pAddresses; curr != nullptr; curr = curr->Next) {
+            if (curr->Luid.Value == bestLuid.Value) {
+                outInfo.friendlyName = QString::fromWCharArray(curr->FriendlyName);
+                QStringList dnsServers;
+                for (auto *d = curr->FirstDnsServerAddress; d != nullptr; d = d->Next) {
+                    if (d->Address.lpSockaddr && d->Address.lpSockaddr->sa_family == AF_INET) {
+                        auto *sa = reinterpret_cast<sockaddr_in *>(d->Address.lpSockaddr);
+                        const QString ip = ipv4ToString(sa->sin_addr);
+                        if (!ip.isEmpty() && !dnsServers.contains(ip)) {
+                            dnsServers.append(ip);
+                        }
+                    }
+                }
+                outInfo.currentDnsList = dnsServers.isEmpty() ? QStringLiteral("DHCP (Auto)") : dnsServers.join(", ");
+                break;
+            }
+        }
+    }
+
+    if (outInfo.friendlyName.isEmpty()) {
+        wchar_t aliasBuf[NDIS_IF_MAX_STRING_SIZE + 1] = {};
+        if (ConvertInterfaceLuidToAlias(&bestLuid, aliasBuf, NDIS_IF_MAX_STRING_SIZE + 1) == NO_ERROR) {
+            outInfo.friendlyName = QString::fromWCharArray(aliasBuf);
+        }
+    }
+    return true;
+}
+
+static QString queryStaticDnsForGuid(const GUID &guid) {
+    DNS_INTERFACE_SETTINGS settings{};
+    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
+    if (GetInterfaceDnsSettings(guid, &settings) == NO_ERROR) {
+        QString res = settings.NameServer ? QString::fromWCharArray(settings.NameServer).trimmed() : QString();
+        FreeInterfaceDnsSettings(&settings);
+        return res;
+    }
+    return QString();
+}
+
+static bool setDnsForGuid(const GUID &guid, const QString &commaSeparatedDns) {
+    DNS_INTERFACE_SETTINGS settings{};
+    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
+    settings.Flags = DNS_SETTING_NAMESERVER;
+
+    std::wstring wNs = commaSeparatedDns.trimmed().toStdWString();
+    settings.NameServer = wNs.empty() ? nullptr : const_cast<PWSTR>(wNs.c_str());
+
+    return SetInterfaceDnsSettings(guid, &settings) == NO_ERROR;
+}
+
+static void applyWinInetPerConnectionProxy(bool enable, const QString &proxyServer, const QString &proxyBypass, DWORD restoreFlags = PROXY_TYPE_DIRECT) {
+    std::wstring wServer = proxyServer.toStdWString();
+    std::wstring wBypass = proxyBypass.toStdWString();
+
+    INTERNET_PER_CONN_OPTIONW opts[3]{};
+    opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
+    opts[0].Value.dwValue = enable ? (PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY) : restoreFlags;
+
+    opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
+    opts[1].Value.pszValue = const_cast<wchar_t *>(wServer.c_str());
+
+    opts[2].dwOption = INTERNET_PER_CONN_PROXY_BYPASS;
+    opts[2].Value.pszValue = const_cast<wchar_t *>(wBypass.c_str());
+
+    INTERNET_PER_CONN_OPTION_LISTW list{};
+    list.dwSize = sizeof(INTERNET_PER_CONN_OPTION_LISTW);
+    list.pszConnection = nullptr;
+    list.dwOptionCount = 3;
+    list.dwOptionError = 0;
+    list.pOptions = opts;
+
+    InternetSetOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, sizeof(list));
+}
+
+} // namespace
 #endif
 
 DnsEngine::DnsEngine(QObject *parent)
@@ -29,11 +203,11 @@ DnsEngine::DnsEngine(QObject *parent)
     , m_dohNam(new QNetworkAccessManager(this))
 {
     initProfiles();
-    recoverDirtyProxyIfNeeded();
+    recoverDirtyNetworkIfNeeded();
     loadSettings();
 
     m_statusText = trMsg("Hazır • Kalkan Devre Dışı", "Ready • Shield Inactive");
-    m_activeProtocolLabel = trMsg("Beklemede (User-Mode)", "Standby (User-Mode)");
+    m_activeProtocolLabel = trMsg("Beklemede", "Standby");
 
     m_uptimeTimer = new QTimer(this);
     m_uptimeTimer->setInterval(1000);
@@ -60,19 +234,7 @@ DnsEngine::DnsEngine(QObject *parent)
     });
 
     startLocalDohServer();
-    QTimer::singleShot(300, this, &DnsEngine::refreshSystemAdapterInfo);
-
-    m_tunPollTimer = new QTimer(this);
-    m_tunPollTimer->setInterval(500);
-    connect(m_tunPollTimer, &QTimer::timeout, this, &DnsEngine::pollTunState);
-
-    // If a previous full-system session was interrupted (crash / power loss), the adapter DNS may still be overridden
-    if (QFileInfo::exists(tunDir() + "/dns_backup.txt")) {
-        QTimer::singleShot(600, this, [this]() {
-            setSystemFeedback(trMsg("Önceki Tam Sistem oturumu düzgün kapanmamış. İnternet sorunu yaşarsanız DNS & Hız Testi sekmesinden 'Otomatik (DHCP) Sıfırla' butonuna basın.",
-                                    "Previous full-system session did not close cleanly. If you have connectivity issues, press 'Reset to Automatic (DHCP)' in the DNS tab."), false);
-        });
-    }
+    QTimer::singleShot(150, this, &DnsEngine::refreshSystemAdapterInfo);
 }
 
 DnsEngine::~DnsEngine() {
@@ -82,6 +244,7 @@ DnsEngine::~DnsEngine() {
 void DnsEngine::prepareForQuit() {
     stopLocalDohServer();
     stopUsqueProcess();
+    teardownNativeTunRoutesAndDns();
     if (m_systemProxyAppliedByUs) {
         applyWindowsSystemProxy(false);
     }
@@ -90,36 +253,68 @@ void DnsEngine::prepareForQuit() {
 void DnsEngine::emergencyRestoreSystemProxyStatic() {
 #ifdef _WIN32
     QSettings appCfg("YuYuDev", "YuYuDNS");
-    const bool dirty = appCfg.value("ProxyBackup/dirty", false).toBool();
-    if (!dirty) return;
 
-    QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-                      QSettings::NativeFormat);
-    const int prevEnable = appCfg.value("ProxyBackup/prevEnable", 0).toInt();
-    const QString prevServer = appCfg.value("ProxyBackup/prevServer", "").toString();
-    const QString prevOverride = appCfg.value("ProxyBackup/prevOverride", "").toString();
+    if (appCfg.value("ProxyBackup/dirty", false).toBool()) {
+        QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+                          QSettings::NativeFormat);
+        const int prevEnable = appCfg.value("ProxyBackup/prevEnable", 0).toInt();
+        const QString prevServer = appCfg.value("ProxyBackup/prevServer", "").toString();
+        const QString prevOverride = appCfg.value("ProxyBackup/prevOverride", "").toString();
 
-    if (prevEnable == 1 && !prevServer.isEmpty() && !prevServer.contains("127.0.0.1:40808")) {
-        winInet.setValue("ProxyEnable", 1);
-        winInet.setValue("ProxyServer", prevServer);
-        if (!prevOverride.isEmpty()) winInet.setValue("ProxyOverride", prevOverride);
-    } else {
-        winInet.setValue("ProxyEnable", 0);
+        if (prevEnable == 1 && !prevServer.isEmpty() && !prevServer.contains("127.0.0.1:40808")) {
+            winInet.setValue("ProxyEnable", 1);
+            winInet.setValue("ProxyServer", prevServer);
+            if (!prevOverride.isEmpty()) winInet.setValue("ProxyOverride", prevOverride);
+            winInet.sync();
+            applyWinInetPerConnectionProxy(true, prevServer, prevOverride);
+        } else {
+            winInet.setValue("ProxyEnable", 0);
+            winInet.sync();
+            applyWinInetPerConnectionProxy(false, "", "", PROXY_TYPE_DIRECT);
+        }
+
+        appCfg.setValue("ProxyBackup/dirty", false);
+        appCfg.sync();
+
+        InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
+        InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+                            reinterpret_cast<LPARAM>(L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
+                            SMTO_ABORTIFHUNG, 1000, nullptr);
     }
-    winInet.sync();
 
-    appCfg.setValue("ProxyBackup/dirty", false);
-    appCfg.sync();
+    if (appCfg.value("TunBackup/dirty", false).toBool()) {
+        const QString guidStr = appCfg.value("TunBackup/guid", "").toString();
+        const QString prevNs = appCfg.value("TunBackup/prevStaticDns", "").toString();
+        const QString epIp = appCfg.value("TunBackup/endpointIp", "").toString();
+        const quint64 luidVal = appCfg.value("TunBackup/physLuid", 0).toULongLong();
+        const quint32 gwIpv4 = appCfg.value("TunBackup/physGw", 0).toUInt();
 
-    InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
-    InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
-                        reinterpret_cast<LPARAM>(L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
-                        SMTO_ABORTIFHUNG, 1000, nullptr);
+        if (!guidStr.isEmpty()) {
+            const QUuid quuid(guidStr);
+            if (!quuid.isNull()) {
+                const GUID g = quuid;
+                setDnsForGuid(g, prevNs);
+            }
+        }
+        if (!epIp.isEmpty() && luidVal != 0) {
+            MIB_IPFORWARD_ROW2 r{};
+            InitializeIpForwardEntry(&r);
+            r.InterfaceLuid.Value = luidVal;
+            r.DestinationPrefix.Prefix.si_family = AF_INET;
+            inet_pton(AF_INET, epIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
+            r.DestinationPrefix.PrefixLength = 32;
+            r.NextHop.si_family = AF_INET;
+            r.NextHop.Ipv4.sin_addr.S_un.S_addr = gwIpv4;
+            DeleteIpForwardEntry2(&r);
+        }
+        appCfg.setValue("TunBackup/dirty", false);
+        appCfg.sync();
+    }
 #endif
 }
 
-void DnsEngine::recoverDirtyProxyIfNeeded() {
+void DnsEngine::recoverDirtyNetworkIfNeeded() {
     emergencyRestoreSystemProxyStatic();
 }
 
@@ -245,6 +440,7 @@ void DnsEngine::saveSettings() {
     QSettings s("YuYuDev", "YuYuDNS");
     s.setValue("General/language", m_language);
     s.setValue("Tunnel/mode", m_connectionMode);
+    s.setValue("Tunnel/schemaRev", 2);
     s.setValue("Tunnel/bypassCampus", m_bypassCampusDomains);
     s.setValue("General/minimizeToTray", m_minimizeToTray);
     s.setValue("Dns/selectedProfile", m_selectedProfileIndex);
@@ -360,8 +556,7 @@ QString DnsEngine::findUsqueExecutable() const {
         appDir + "/usque.exe",
         appDir + "/bin/usque.exe",
         appDir + "/../bin/usque.exe",
-        "C:/Users/serbu/Desktop/YuYuDNS/bin/usque.exe",
-        "C:/Users/serbu/Desktop/indirme/build/usque.exe"
+        "C:/Users/serbu/Desktop/YuYuDNS/bin/usque.exe"
     };
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
@@ -402,6 +597,7 @@ void DnsEngine::connectTunnel() {
 
 void DnsEngine::disconnectTunnel() {
     stopUsqueProcess();
+    teardownNativeTunRoutesAndDns();
 
     if (m_systemProxyAppliedByUs) {
         applyWindowsSystemProxy(false);
@@ -416,15 +612,16 @@ void DnsEngine::disconnectTunnel() {
     m_coloCode.clear();
     m_coloCity.clear();
     m_currentLatencyMs = -1;
-    m_activeProtocolLabel = trMsg("Beklemede (User-Mode)", "Standby (User-Mode)");
+    m_activeProtocolLabel = trMsg("Beklemede", "Standby");
 
     m_dohNam->setProxy(QNetworkProxy::NoProxy);
 
-    setStatus(trMsg("Kalkan Kapatıldı • Sistem Proxy Normale Döndü",
-                    "Shield Disconnected • System Proxy Restored"));
+    setStatus(trMsg("Kalkan Kapatıldı • Ağ Ayarları Normale Döndü",
+                    "Shield Disconnected • Network Settings Restored"));
     emit connectionStateChanged();
     emit uptimeChanged();
     emit tunnelDetailsChanged();
+    QTimer::singleShot(200, this, &DnsEngine::refreshSystemAdapterInfo);
 }
 
 void DnsEngine::startUsqueFlow(bool forceHttp2Fallback) {
@@ -442,14 +639,15 @@ void DnsEngine::startUsqueFlow(bool forceHttp2Fallback) {
 
     const bool useHttp2 = forceHttp2Fallback || (m_connectionMode != ModeQuickUdpWarp);
     if (m_connectionMode == ModeFullSystemTun) {
-        setStatus(trMsg("Tam Sistem Tüneli Hazırlanıyor (WinTun + TCP 443) • Yönetici izni istenecek...",
-                        "Preparing Full-System Tunnel (WinTun + TCP 443) • Administrator prompt incoming..."));
-    } else
-    setStatus(useHttp2
-                  ? trMsg("Cloudflare WARP Tüneli Kuruluyor (TCP 443 HTTP/2 • Eduroam Uyumlu)...",
-                          "Connecting Cloudflare WARP (TCP 443 HTTP/2 • Campus Safe)...")
-                  : trMsg("Cloudflare WARP Tüneli Kuruluyor (UDP 443 QUIC)...",
-                          "Connecting Cloudflare WARP (UDP 443 QUIC)..."));
+        setStatus(trMsg("Tam Sistem Tüneli Kuruluyor (WinTun + TCP 443 HTTP/2)...",
+                        "Connecting Full-System Tunnel (WinTun + TCP 443 HTTP/2)..."));
+    } else {
+        setStatus(useHttp2
+                      ? trMsg("Cloudflare WARP Tüneli Kuruluyor (TCP 443 HTTP/2)...",
+                              "Connecting Cloudflare WARP (TCP 443 HTTP/2)...")
+                      : trMsg("Cloudflare WARP Tüneli Kuruluyor (UDP 443 QUIC)...",
+                              "Connecting Cloudflare WARP (UDP 443 QUIC)..."));
+    }
 
     const QString cfgPath = usqueConfigPath();
     if (QFileInfo::exists(cfgPath)) {
@@ -468,6 +666,7 @@ void DnsEngine::startUsqueFlow(bool forceHttp2Fallback) {
 
     QProcess *reg = new QProcess(this);
     m_regProc = reg;
+    reg->setWorkingDirectory(QFileInfo(exePath).absolutePath());
     reg->setProcessChannelMode(QProcess::MergedChannels);
 
     connect(reg, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -490,6 +689,343 @@ void DnsEngine::startUsqueFlow(bool forceHttp2Fallback) {
     reg->start(exePath, {"-c", cfgPath, "register", "-a"});
 }
 
+void DnsEngine::launchForMode(const QString &exePath, const QString &configPath, int session, bool useHttp2) {
+    if (m_connectionMode == ModeFullSystemTun) {
+        launchNativeTunProcess(exePath, configPath, session);
+    } else {
+        launchUsqueProcess(exePath, configPath, session, useHttp2);
+    }
+}
+
+void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &configPath, int session) {
+#ifdef _WIN32
+    if (!IsUserAnAdmin()) {
+        m_connecting = false;
+        emit connectionStateChanged();
+        setStatus(trMsg("Tam Sistem TUN modu için YuYuDNS yönetici olarak çalıştırılmalıdır.",
+                        "Full-System TUN mode requires running YuYuDNS as Administrator."));
+        return;
+    }
+
+    const QString exeDir = QFileInfo(exePath).absolutePath();
+    if (!QFileInfo::exists(exeDir + "/wintun.dll")) {
+        m_connecting = false;
+        emit connectionStateChanged();
+        setStatus(trMsg("Hata: wintun.dll bulunamadı (usque.exe ile aynı klasörde olmalı).",
+                        "Error: wintun.dll not found next to usque.exe."));
+        return;
+    }
+
+    QString endpointIp;
+    {
+        QFile cf(configPath);
+        if (cf.open(QIODevice::ReadOnly)) {
+            const QJsonObject o = QJsonDocument::fromJson(cf.readAll()).object();
+            endpointIp = o.value("endpoint_h2_v4").toString().trimmed();
+            if (endpointIp.isEmpty()) endpointIp = o.value("endpoint_v4").toString().trimmed();
+        }
+    }
+    if (endpointIp.isEmpty()) endpointIp = "162.159.198.2";
+
+    PhysicalRouteInfo phys{};
+    if (!findBestPhysicalDefaultRoute(phys)) {
+        m_connecting = false;
+        emit connectionStateChanged();
+        setStatus(trMsg("Aktif internet ağ geçidi bulunamadı.", "No active internet default gateway found."));
+        return;
+    }
+
+    m_savedPhysLuidValue = phys.luid.Value;
+    m_savedPhysNextHopIpv4 = phys.gatewayIpv4.S_un.S_addr;
+    m_savedPhysGuidStr = QUuid(phys.guid).toString(QUuid::WithBraces);
+    m_savedPhysStaticDns = queryStaticDnsForGuid(phys.guid);
+    m_savedEndpointIp = endpointIp;
+
+    const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+    QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
+    const QString dns1 = ipv4Re.match(prof.primaryIp.trimmed()).hasMatch() ? prof.primaryIp.trimmed() : "1.1.1.1";
+    const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
+
+    // Pin /32 host route for Cloudflare MASQUE endpoint via physical gateway BEFORE TUN routes come up
+    MIB_IPFORWARD_ROW2 epRoute{};
+    InitializeIpForwardEntry(&epRoute);
+    epRoute.InterfaceLuid = phys.luid;
+    epRoute.DestinationPrefix.Prefix.si_family = AF_INET;
+    inet_pton(AF_INET, endpointIp.toLatin1().constData(), &epRoute.DestinationPrefix.Prefix.Ipv4.sin_addr);
+    epRoute.DestinationPrefix.PrefixLength = 32;
+    epRoute.NextHop.si_family = AF_INET;
+    epRoute.NextHop.Ipv4.sin_addr = phys.gatewayIpv4;
+    epRoute.Metric = 1;
+    epRoute.Protocol = MIB_IPPROTO_NETMGMT;
+    DeleteIpForwardEntry2(&epRoute);
+    CreateIpForwardEntry2(&epRoute);
+
+    QSettings appCfg("YuYuDev", "YuYuDNS");
+    appCfg.setValue("TunBackup/dirty", true);
+    appCfg.setValue("TunBackup/guid", m_savedPhysGuidStr);
+    appCfg.setValue("TunBackup/prevStaticDns", m_savedPhysStaticDns);
+    appCfg.setValue("TunBackup/endpointIp", m_savedEndpointIp);
+    appCfg.setValue("TunBackup/physLuid", m_savedPhysLuidValue);
+    appCfg.setValue("TunBackup/physGw", m_savedPhysNextHopIpv4);
+    appCfg.sync();
+
+    m_tunRoutesApplied = true;
+
+    if (m_usqueProc) {
+        QProcess *old = m_usqueProc;
+        m_usqueProc = nullptr;
+        old->kill();
+        old->waitForFinished(300);
+        old->deleteLater();
+    }
+
+    QProcess *proc = new QProcess(this);
+    m_usqueProc = proc;
+    m_verifying = false;
+    proc->setWorkingDirectory(exeDir);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+
+    connect(proc, &QProcess::readyReadStandardOutput, this,
+            [this, proc, session, endpointIp, dns1, dns2]() {
+        const QByteArray raw = proc->readAllStandardOutput();
+        if (proc != m_usqueProc || session != m_sessionCounter) return;
+        const QString text = QString::fromUtf8(raw);
+
+        if (text.contains("Connected to MASQUE server", Qt::CaseInsensitive)) {
+            configureNativeTunRoutesAndDns(endpointIp, dns1, dns2);
+            if (!m_verifying && !m_connected) {
+                m_verifying = true;
+                setStatus(trMsg("WinTun Adaptörü Hazır • Tüm Trafik Doğrulanıyor...",
+                                "WinTun Adapter Ready • Verifying Full-System Traffic..."));
+                QTimer::singleShot(350, this, [this, session]() {
+                    verifyTunDirect(session, 1);
+                });
+            }
+        }
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, proc, session](int, QProcess::ExitStatus) {
+        if (proc != m_usqueProc) {
+            proc->deleteLater();
+            return;
+        }
+        m_usqueProc = nullptr;
+        proc->deleteLater();
+
+        if (session != m_sessionCounter) return;
+
+        teardownNativeTunRoutesAndDns();
+        m_connected = false;
+        m_connecting = false;
+        m_uptimeTimer->stop();
+        m_keepaliveTimer->stop();
+        emit connectionStateChanged();
+        setStatus(trMsg("Tam Sistem tüneli kapandı • Ağ ayarları geri yüklendi",
+                        "Full-System tunnel closed • Network settings restored"));
+        QTimer::singleShot(200, this, &DnsEngine::refreshSystemAdapterInfo);
+    });
+
+    QStringList args;
+    args << "-c" << configPath << "nativetun";
+    args << "--http2";
+    args << "--always-reconnect";
+    args << "-S";
+    args << "-n" << "YuYuDNS";
+    proc->start(exePath, args);
+
+    // Poll for WinTun interface ready even if stdout is buffered
+    QTimer::singleShot(2200, this, [this, session, endpointIp, dns1, dns2]() {
+        if (session == m_sessionCounter && m_connecting && !m_connected && !m_verifying) {
+            if (configureNativeTunRoutesAndDns(endpointIp, dns1, dns2)) {
+                m_verifying = true;
+                verifyTunDirect(session, 1);
+            }
+        }
+    });
+
+    QTimer::singleShot(4500, this, [this, session, endpointIp, dns1, dns2]() {
+        if (session == m_sessionCounter && m_connecting && !m_connected && !m_verifying) {
+            if (configureNativeTunRoutesAndDns(endpointIp, dns1, dns2)) {
+                m_verifying = true;
+                verifyTunDirect(session, 1);
+            }
+        }
+    });
+
+    QTimer::singleShot(35000, this, [this, session]() {
+        if (session != m_sessionCounter || m_connected || !m_connecting) return;
+        disconnectTunnel();
+        setStatus(trMsg("Zaman aşımı: Tam Sistem WinTun tüneli kurulamadı.",
+                        "Connection timed out: Full-System WinTun tunnel could not connect."));
+    });
+#else
+    Q_UNUSED(exePath); Q_UNUSED(configPath); Q_UNUSED(session);
+#endif
+}
+
+bool DnsEngine::configureNativeTunRoutesAndDns(const QString &endpointIp, const QString &dns1, const QString &dns2) {
+#ifdef _WIN32
+    Q_UNUSED(endpointIp);
+    NET_LUID tunLuid{};
+    if (ConvertInterfaceAliasToLuid(L"YuYuDNS", &tunLuid) != NO_ERROR) {
+        return false;
+    }
+
+    // Give WinTun interface priority metric = 1
+    MIB_IPINTERFACE_ROW ifRow{};
+    InitializeIpInterfaceEntry(&ifRow);
+    ifRow.Family = AF_INET;
+    ifRow.InterfaceLuid = tunLuid;
+    if (GetIpInterfaceEntry(&ifRow) == NO_ERROR) {
+        ifRow.UseAutomaticMetric = FALSE;
+        ifRow.Metric = 1;
+        SetIpInterfaceEntry(&ifRow);
+    }
+
+    // Add split-default routes 0.0.0.0/1 and 128.0.0.0/1 on YuYuDNS WinTun adapter
+    auto addSplitRoute = [&](const char *prefixIp) {
+        MIB_IPFORWARD_ROW2 r{};
+        InitializeIpForwardEntry(&r);
+        r.InterfaceLuid = tunLuid;
+        r.DestinationPrefix.Prefix.si_family = AF_INET;
+        inet_pton(AF_INET, prefixIp, &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
+        r.DestinationPrefix.PrefixLength = 1;
+        r.NextHop.si_family = AF_INET;
+        r.NextHop.Ipv4.sin_addr.S_un.S_addr = 0;
+        r.Metric = 1;
+        r.Protocol = MIB_IPPROTO_NETMGMT;
+        DeleteIpForwardEntry2(&r);
+        CreateIpForwardEntry2(&r);
+    };
+    addSplitRoute("0.0.0.0");
+    addSplitRoute("128.0.0.0");
+
+    const QString dnsPair = dns2.isEmpty() ? dns1 : (dns1 + "," + dns2);
+
+    GUID tunGuid{};
+    if (ConvertInterfaceLuidToGuid(&tunLuid, &tunGuid) == NO_ERROR) {
+        setDnsForGuid(tunGuid, dnsPair);
+    }
+
+    if (!m_savedPhysGuidStr.isEmpty()) {
+        const QUuid quuid(m_savedPhysGuidStr);
+        if (!quuid.isNull()) {
+            const GUID physGuid = quuid;
+            setDnsForGuid(physGuid, dnsPair);
+        }
+    }
+
+    return true;
+#else
+    Q_UNUSED(endpointIp); Q_UNUSED(dns1); Q_UNUSED(dns2);
+    return false;
+#endif
+}
+
+void DnsEngine::teardownNativeTunRoutesAndDns() {
+#ifdef _WIN32
+    if (!m_tunRoutesApplied) return;
+    m_tunRoutesApplied = false;
+
+    if (!m_savedPhysGuidStr.isEmpty()) {
+        const QUuid quuid(m_savedPhysGuidStr);
+        if (!quuid.isNull()) {
+            const GUID physGuid = quuid;
+            setDnsForGuid(physGuid, m_savedPhysStaticDns);
+        }
+    }
+
+    if (!m_savedEndpointIp.isEmpty() && m_savedPhysLuidValue != 0) {
+        MIB_IPFORWARD_ROW2 r{};
+        InitializeIpForwardEntry(&r);
+        r.InterfaceLuid.Value = m_savedPhysLuidValue;
+        r.DestinationPrefix.Prefix.si_family = AF_INET;
+        inet_pton(AF_INET, m_savedEndpointIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
+        r.DestinationPrefix.PrefixLength = 32;
+        r.NextHop.si_family = AF_INET;
+        r.NextHop.Ipv4.sin_addr.S_un.S_addr = m_savedPhysNextHopIpv4;
+        DeleteIpForwardEntry2(&r);
+    }
+
+    QSettings appCfg("YuYuDev", "YuYuDNS");
+    appCfg.setValue("TunBackup/dirty", false);
+    appCfg.sync();
+#endif
+}
+
+void DnsEngine::verifyTunDirect(int session, int attempt) {
+    if (session != m_sessionCounter || m_connected || !m_usqueProc) return;
+
+    auto *nam = new QNetworkAccessManager(this);
+    nam->setProxy(QNetworkProxy::NoProxy);
+
+    QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
+
+    auto *timer = new QElapsedTimer();
+    timer->start();
+    QNetworkReply *reply = nam->get(req);
+    reply->ignoreSslErrors();
+
+    QTimer *timeout = new QTimer(reply);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning()) reply->abort();
+    });
+    timeout->start(7000);
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt]() {
+        const qint64 elapsed = timer->elapsed();
+        delete timer;
+        const QString body = QString::fromUtf8(reply->readAll());
+        const bool ok = reply->error() == QNetworkReply::NoError
+                        && (body.contains("warp=on") || body.contains("warp=plus"));
+        reply->deleteLater();
+        nam->deleteLater();
+
+        if (session != m_sessionCounter || m_connected || !m_usqueProc) return;
+
+        if (ok) {
+            const auto ipMatch = QRegularExpression("(?m)^ip=(.+)$").match(body);
+            if (ipMatch.hasMatch()) m_exitIp = ipMatch.captured(1).trimmed();
+            const auto coloMatch = QRegularExpression("(?m)^colo=(.+)$").match(body);
+            if (coloMatch.hasMatch()) {
+                m_coloCode = coloMatch.captured(1).trimmed().toUpper();
+                m_coloCity = mapColoToCity(m_coloCode, m_language);
+            }
+            m_currentLatencyMs = static_cast<int>(elapsed);
+            m_activeProtocolLabel = "WinTun • MASQUE HTTP/2 (TCP 443) • Tam Sistem";
+            m_dohNam->setProxy(QNetworkProxy::NoProxy);
+
+            m_connecting = false;
+            m_connected = true;
+            m_connectedSinceEpochSec = QDateTime::currentSecsSinceEpoch();
+            m_uptimeString = "00:00:00";
+            m_uptimeTimer->start();
+            m_keepaliveTimer->start();
+
+            setStatus(trMsg("Tam Sistem Kalkan Aktif • Oyunlar, Tarayıcılar ve DNS WARP Üzerinden",
+                            "Full-System Shield Active • Games, Browsers, and DNS via WARP"));
+            emit connectionStateChanged();
+            emit uptimeChanged();
+            emit tunnelDetailsChanged();
+            QTimer::singleShot(300, this, &DnsEngine::refreshSystemAdapterInfo);
+            return;
+        }
+
+        if (attempt < 6) {
+            QTimer::singleShot(1200, this, [this, session, attempt]() {
+                verifyTunDirect(session, attempt + 1);
+            });
+        } else {
+            disconnectTunnel();
+            setStatus(trMsg("Tünel açıldı ancak trafik doğrulanamadı.",
+                            "Tunnel started but traffic verification timed out."));
+        }
+    });
+}
+
 void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &configPath, int session, bool useHttp2) {
     if (m_usqueProc) {
         QProcess *old = m_usqueProc;
@@ -506,6 +1042,7 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
     QProcess *proc = new QProcess(this);
     m_usqueProc = proc;
     m_verifying = false;
+    proc->setWorkingDirectory(QFileInfo(exePath).absolutePath());
     proc->setProcessChannelMode(QProcess::MergedChannels);
 
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, session, useHttp2]() {
@@ -559,7 +1096,6 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
 
     proc->start(exePath, args);
 
-    // Fallback probe even if stdout is buffered
     QTimer::singleShot(1800, this, [this, session, useHttp2]() {
         if (session == m_sessionCounter && m_connecting && !m_connected && !m_verifying) {
             m_verifying = true;
@@ -567,7 +1103,6 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
         }
     });
 
-    // Hard timeout
     QTimer::singleShot(35000, this, [this, session]() {
         if (session != m_sessionCounter || m_connected || !m_connecting) return;
         disconnectTunnel();
@@ -583,7 +1118,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
     nam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.0.0");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
     auto *timer = new QElapsedTimer();
     timer->start();
@@ -626,7 +1161,6 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
                                         ? QString("MASQUE • HTTP/2 TLS (TCP 443)")
                                         : QString("MASQUE • HTTP/3 QUIC (UDP 443)");
 
-            // Route internal DoH resolver through the verified WARP tunnel as well
             m_dohNam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
 
             if (m_connectionMode != ModeLocalDohOnly) {
@@ -654,7 +1188,6 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
             return;
         }
 
-        // Smart Eduroam UDP -> TCP 443 automatic fallback!
         if (!usedHttp2 && attempt >= 2) {
             setStatus(trMsg("UDP 443 engelli algılandı (Eduroam) → Otomatik TCP 443 HTTP/2 moduna geçiliyor...",
                             "UDP 443 blocked (Campus network) → Auto-switching to TCP 443 HTTP/2..."));
@@ -678,7 +1211,6 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
 void DnsEngine::stopUsqueProcess() {
     ++m_sessionCounter;
     m_verifying = false;
-    requestTunStop();
 
     if (m_regProc) {
         QProcess *reg = m_regProc;
@@ -692,9 +1224,9 @@ void DnsEngine::stopUsqueProcess() {
         m_usqueProc = nullptr;
         if (proc->state() != QProcess::NotRunning) {
             proc->terminate();
-            if (!proc->waitForFinished(350)) {
+            if (!proc->waitForFinished(450)) {
                 proc->kill();
-                proc->waitForFinished(350);
+                proc->waitForFinished(450);
             }
         }
         proc->deleteLater();
@@ -708,7 +1240,7 @@ void DnsEngine::refreshPing() {
     }
 
     QNetworkRequest req(QUrl("https://cp.cloudflare.com/generate_204"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.0.0");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
     auto *timer = new QElapsedTimer();
     timer->start();
@@ -735,33 +1267,6 @@ void DnsEngine::refreshPing() {
         nam->deleteLater();
     });
 }
-
-#ifdef _WIN32
-static void applyWinInetPerConnectionProxy(bool enable, const QString &proxyServer, const QString &proxyBypass, DWORD restoreFlags = PROXY_TYPE_DIRECT) {
-    std::wstring wServer = proxyServer.toStdWString();
-    std::wstring wBypass = proxyBypass.toStdWString();
-
-    INTERNET_PER_CONN_OPTIONW opts[3]{};
-    opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
-    // Explicitly set ONLY Direct + Proxy (0x03), clearing WPAD AutoDetect (0x08) so Firefox uses manual proxy immediately
-    opts[0].Value.dwValue = enable ? (PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY) : restoreFlags;
-
-    opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
-    opts[1].Value.pszValue = const_cast<wchar_t *>(wServer.c_str());
-
-    opts[2].dwOption = INTERNET_PER_CONN_PROXY_BYPASS;
-    opts[2].Value.pszValue = const_cast<wchar_t *>(wBypass.c_str());
-
-    INTERNET_PER_CONN_OPTION_LISTW list{};
-    list.dwSize = sizeof(INTERNET_PER_CONN_OPTION_LISTW);
-    list.pszConnection = nullptr;
-    list.dwOptionCount = 3;
-    list.dwOptionError = 0;
-    list.pOptions = opts;
-
-    InternetSetOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, sizeof(list));
-}
-#endif
 
 void DnsEngine::applyWindowsSystemProxy(bool enable) {
 #ifdef _WIN32
@@ -904,7 +1409,7 @@ void DnsEngine::runDnsBenchmark() {
         QNetworkRequest req(url);
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.0.0");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
         auto *timer = new QElapsedTimer();
         timer->start();
@@ -928,7 +1433,7 @@ void DnsEngine::runDnsBenchmark() {
             if (reply->error() == QNetworkReply::NoError && status == 200 && body.size() >= 12) {
                 m_profiles[i].latencyMs = qMax(1, static_cast<int>(elapsed));
             } else {
-                m_profiles[i].latencyMs = -2; // timeout / unreachable
+                m_profiles[i].latencyMs = -2;
             }
             reply->deleteLater();
 
@@ -999,7 +1504,7 @@ void DnsEngine::handleLocalDnsPacket() {
         QNetworkRequest req((QUrl(prof.dohUrl)));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.0.0");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
         QNetworkReply *reply = m_dohNam->post(req, payload);
         reply->ignoreSslErrors();
@@ -1031,14 +1536,13 @@ QByteArray DnsEngine::buildDnsWireQuery(const QString &domain, quint16 txId) {
     QByteArray pkt;
     pkt.reserve(64);
 
-    // 12-byte RFC 1035 Header
     pkt.append(static_cast<char>((txId >> 8) & 0xFF));
     pkt.append(static_cast<char>(txId & 0xFF));
-    pkt.append(static_cast<char>(0x01)); // RD = 1
+    pkt.append(static_cast<char>(0x01));
     pkt.append(static_cast<char>(0x00));
     pkt.append(static_cast<char>(0x00));
-    pkt.append(static_cast<char>(0x01)); // QDCOUNT = 1
-    pkt.append(6, '\0');                 // ANCOUNT, NSCOUNT, ARCOUNT = 0
+    pkt.append(static_cast<char>(0x01));
+    pkt.append(6, '\0');
 
     const QStringList labels = clean.split('.', Qt::SkipEmptyParts);
     for (const QString &lbl : labels) {
@@ -1048,7 +1552,6 @@ QByteArray DnsEngine::buildDnsWireQuery(const QString &domain, quint16 txId) {
     }
     pkt.append('\0');
 
-    // QTYPE = A (1), QCLASS = IN (1)
     pkt.append('\0');
     pkt.append(static_cast<char>(0x01));
     pkt.append('\0');
@@ -1084,7 +1587,7 @@ QStringList DnsEngine::parseDnsWireARecords(const QByteArray &pkt) {
     for (quint16 q = 0; q < qdCount; ++q) {
         pos = skipDnsWireName(pkt, pos);
         if (pos < 0 || pos + 4 > pkt.size()) return ips;
-        pos += 4; // QTYPE + QCLASS
+        pos += 4;
     }
 
     for (quint16 a = 0; a < anCount; ++a) {
@@ -1125,7 +1628,7 @@ void DnsEngine::testDohDomain(const QString &domain) {
     QNetworkRequest req((QUrl(prof.dohUrl)));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     req.setRawHeader("Accept", "application/dns-message");
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.0.0");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
     auto *timer = new QElapsedTimer();
     timer->start();
@@ -1169,78 +1672,27 @@ void DnsEngine::testDohDomain(const QString &domain) {
 }
 
 void DnsEngine::refreshSystemAdapterInfo() {
-    auto *proc = new QProcess(this);
-    QString psCmd =
-        "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | "
-        "Sort-Object RouteMetric | Select-Object -First 1; "
-        "if ($r) { "
-        "  $idx = $r.InterfaceIndex; "
-        "  $alias = $r.InterfaceAlias; "
-        "  $dns = (Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -join ', '; "
-        "  if (-not $dns) { $dns = 'DHCP (Auto)' }; "
-        "  Write-Output \"$alias|||$dns\" "
-        "}";
-
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, proc](int, QProcess::ExitStatus) {
-        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-        proc->deleteLater();
-        if (out.contains("|||")) {
-            const QStringList parts = out.split("|||");
-            m_activeAdapterName = parts.value(0).trimmed();
-            m_activeAdapterDns = parts.value(1).trimmed();
-            emit systemAdapterChanged();
-        }
-    });
-
-    proc->start("powershell.exe", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psCmd});
-}
-
 #ifdef _WIN32
-static bool runElevatedPowerShellScript(const QString &scriptContent) {
-    const QString tempPath = QDir::toNativeSeparators(
-        QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/yuyudns_elevated.ps1");
-
-    QFile f(tempPath);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-    // UTF-8 BOM for Windows PowerShell 5.1 compatibility
-    f.write("\xEF\xBB\xBF");
-    f.write(scriptContent.toUtf8());
-    f.close();
-
-    const std::wstring params = QString("-NoProfile -ExecutionPolicy Bypass -File \"%1\"").arg(tempPath).toStdWString();
-
-    SHELLEXECUTEINFOW sei = {sizeof(SHELLEXECUTEINFOW)};
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"runas";
-    sei.lpFile = L"powershell.exe";
-    sei.lpParameters = params.c_str();
-    sei.nShow = SW_HIDE;
-
-    if (!ShellExecuteExW(&sei)) {
-        QFile::remove(tempPath);
-        return false;
+    PhysicalRouteInfo info{};
+    if (findBestPhysicalDefaultRoute(info)) {
+        m_activeAdapterName = info.friendlyName;
+        m_activeAdapterDns = info.currentDnsList;
+        emit systemAdapterChanged();
     }
-
-    if (sei.hProcess) {
-        WaitForSingleObject(sei.hProcess, 15000);
-        DWORD exitCode = 1;
-        GetExitCodeProcess(sei.hProcess, &exitCode);
-        CloseHandle(sei.hProcess);
-        QFile::remove(tempPath);
-        return (exitCode == 0);
-    }
-
-    QFile::remove(tempPath);
-    return true;
-}
 #endif
+}
 
 void DnsEngine::applySystemAdapterDns() {
 #ifdef _WIN32
+    if (!IsUserAnAdmin()) {
+        setSystemFeedback(trMsg("Ağ kartı DNS ayarını değiştirmek için uygulama yönetici olarak çalıştırılmalıdır.",
+                                "Run YuYuDNS as Administrator to modify network adapter DNS."), false);
+        return;
+    }
+
     const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
     const QString ip1 = prof.primaryIp.trimmed();
     const QString ip2 = prof.secondaryIp.trimmed();
-    const QString doh = prof.dohUrl.trimmed();
 
     QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
     if (!ipv4Re.match(ip1).hasMatch()) {
@@ -1248,68 +1700,47 @@ void DnsEngine::applySystemAdapterDns() {
         return;
     }
 
-    QString script = QString(
-        "$ErrorActionPreference = 'Stop'\n"
-        "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1\n"
-        "if (-not $r) { exit 1 }\n"
-        "$idx = $r.InterfaceIndex\n"
-        "$guid = (Get-NetAdapter -InterfaceIndex $idx).InterfaceGuid\n"
-        "try { Add-DnsClientDohServerAddress -ServerAddress '%1' -DohTemplate '%3' -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction SilentlyContinue } catch {}\n"
-        "try { Set-DnsClientDohServerAddress -ServerAddress '%1' -DohTemplate '%3' -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction SilentlyContinue } catch {}\n"
-    ).arg(ip1, ip2, doh);
-
-    if (ipv4Re.match(ip2).hasMatch()) {
-        script += QString(
-            "try { Add-DnsClientDohServerAddress -ServerAddress '%1' -DohTemplate '%2' -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction SilentlyContinue } catch {}\n"
-            "try { Set-DnsClientDohServerAddress -ServerAddress '%1' -DohTemplate '%2' -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction SilentlyContinue } catch {}\n"
-            "Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @('%3','%1')\n"
-        ).arg(ip2, doh, ip1);
-    } else {
-        script += QString("Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses @('%1')\n").arg(ip1);
+    PhysicalRouteInfo phys{};
+    if (!findBestPhysicalDefaultRoute(phys)) {
+        setSystemFeedback(trMsg("Aktif ağ bağdaştırıcısı bulunamadı.", "Active network adapter not found."), false);
+        return;
     }
 
-    script += QString(
-        "if ($guid) {\n"
-        "  $base = \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings\\Doh\"\n"
-        "  foreach ($srv in @('%1','%2')) {\n"
-        "    if ($srv) {\n"
-        "      $p = Join-Path $base $srv\n"
-        "      New-Item -Path $p -Force | Out-Null\n"
-        "      New-ItemProperty -Path $p -Name 'DohFlags' -PropertyType QWord -Value 1 -Force | Out-Null\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "Clear-DnsClientCache\n"
-    ).arg(ip1, ipv4Re.match(ip2).hasMatch() ? ip2 : "");
-
-    if (runElevatedPowerShellScript(script)) {
-        setSystemFeedback(trMsg("%1 Windows ağ kartına Şifreli DoH olarak uygulandı!",
-                                "%1 applied to Windows adapter with Encrypted DoH!").arg(prof.name), true);
+    const QString dnsPair = ipv4Re.match(ip2).hasMatch() ? (ip1 + "," + ip2) : ip1;
+    if (setDnsForGuid(phys.guid, dnsPair)) {
+        setSystemFeedback(trMsg("%1 Windows ağ kartına başarıyla uygulandı!",
+                                "%1 applied to Windows network adapter!").arg(prof.name), true);
         refreshSystemAdapterInfo();
     } else {
-        setSystemFeedback(trMsg("İşlem iptal edildi veya Yönetici izni verilmedi.",
-                                "Operation cancelled or Administrator permission denied."), false);
+        setSystemFeedback(trMsg("Ağ kartı DNS ayarı uygulanamadı.", "Failed to apply adapter DNS settings."), false);
     }
 #endif
 }
 
 void DnsEngine::resetSystemAdapterDns() {
 #ifdef _WIN32
-    const QString script =
-        "$ErrorActionPreference = 'Stop'\n"
-        "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1\n"
-        "if (-not $r) { exit 1 }\n"
-        "Set-DnsClientServerAddress -InterfaceIndex $r.InterfaceIndex -ResetServerAddresses\n"
-        "Clear-DnsClientCache\n";
+    if (!IsUserAnAdmin()) {
+        setSystemFeedback(trMsg("Ağ kartı DNS ayarını sıfırlamak için uygulama yönetici olarak çalıştırılmalıdır.",
+                                "Run YuYuDNS as Administrator to reset network adapter DNS."), false);
+        return;
+    }
 
-    if (runElevatedPowerShellScript(script)) {
-        QFile::remove(tunDir() + "/dns_backup.txt");
+    PhysicalRouteInfo phys{};
+    if (!findBestPhysicalDefaultRoute(phys)) {
+        setSystemFeedback(trMsg("Aktif ağ bağdaştırıcısı bulunamadı.", "Active network adapter not found."), false);
+        return;
+    }
+
+    if (setDnsForGuid(phys.guid, QString())) {
+        QSettings appCfg("YuYuDev", "YuYuDNS");
+        appCfg.setValue("TunBackup/dirty", false);
+        appCfg.sync();
+
         setSystemFeedback(trMsg("Windows DNS ayarları otomatik (DHCP) varsayılana sıfırlandı.",
                                 "Windows DNS reset to automatic (DHCP) defaults."), true);
         refreshSystemAdapterInfo();
     } else {
-        setSystemFeedback(trMsg("Sıfırlama iptal edildi veya Yönetici izni verilmedi.",
-                                "Reset cancelled or Administrator permission denied."), false);
+        setSystemFeedback(trMsg("DNS sıfırlama başarısız oldu.", "Failed to reset adapter DNS."), false);
     }
 #endif
 }
@@ -1320,7 +1751,7 @@ void DnsEngine::flushDnsCache() {
             [this, proc](int exitCode, QProcess::ExitStatus) {
         proc->deleteLater();
         if (exitCode == 0) {
-            setSystemFeedback(trMsg("Windows DNS önbelleği başarıyla temizlendi (ipconfig /flushdns).",
+            setSystemFeedback(trMsg("Windows DNS önbelleği başarıyla temizlendi.",
                                     "Windows DNS resolver cache flushed successfully."), true);
         } else {
             setSystemFeedback(trMsg("DNS önbelleği temizlenemedi.", "Failed to flush DNS cache."), false);
@@ -1336,6 +1767,7 @@ void DnsEngine::emergencyResetProxy() {
                       QSettings::NativeFormat);
     winInet.setValue("ProxyEnable", 0);
     winInet.sync();
+    applyWinInetPerConnectionProxy(false, "", "", PROXY_TYPE_DIRECT);
 
     QSettings appCfg("YuYuDev", "YuYuDNS");
     appCfg.setValue("ProxyBackup/dirty", false);
@@ -1386,337 +1818,4 @@ QString DnsEngine::mapColoToCity(const QString &colo, const QString &lang) {
         return QString("%1 (%2)").arg(en ? pair.second : pair.first, colo);
     }
     return colo.isEmpty() ? (en ? "Cloudflare Edge" : "Cloudflare Uç Sunucu") : QString("Cloudflare (%1)").arg(colo);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Full-System Tunnel (WinTun adapter + MASQUE over HTTP/2, TCP 443)
-// Routes every app (games TCP+UDP, Discord, browsers) and DNS through WARP.
-// usque runs elevated inside a small PowerShell supervisor that:
-//   - pins a host route for the MASQUE endpoint via the physical gateway (no routing loop)
-//   - points the physical adapter DNS at the selected resolver (no campus DNS leak/block)
-//   - stops usque and restores routes/DNS when YuYuDNS asks or when YuYuDNS exits/crashes
-// ═══════════════════════════════════════════════════════════════════════════
-
-QString DnsEngine::tunDir() const {
-    return QFileInfo(usqueConfigPath()).absolutePath();
-}
-
-QString DnsEngine::tunFile(const QString &prefix, const QString &ext) const {
-    return QDir::toNativeSeparators(QString("%1/%2_%3.%4").arg(tunDir(), prefix, m_tunToken, ext));
-}
-
-QString DnsEngine::readTunLogTail() const {
-    for (const QString &name : {tunFile("tun_err", "txt"), tunFile("tun_log", "txt")}) {
-        QFile f(name);
-        if (!f.open(QIODevice::ReadOnly)) continue;
-        const QStringList lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
-        for (int i = lines.size() - 1; i >= 0; --i) {
-            const QString l = lines[i].trimmed();
-            if (!l.isEmpty()) return l.right(160);
-        }
-    }
-    return QString();
-}
-
-void DnsEngine::launchForMode(const QString &exePath, const QString &configPath, int session, bool useHttp2) {
-    if (m_connectionMode == ModeFullSystemTun) {
-        launchTunRunner(exePath, configPath, session);
-    } else {
-        launchUsqueProcess(exePath, configPath, session, useHttp2);
-    }
-}
-
-void DnsEngine::requestTunStop() {
-    if (m_tunPollTimer) m_tunPollTimer->stop();
-    if (!m_tunRunnerActive) return;
-    m_tunRunnerActive = false;
-
-    QFile f(tunFile("tun_stop", "flag"));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write("stop");
-        f.close();
-    }
-}
-
-static bool writeTextFile(const QString &path, const QString &content, bool bom) {
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-    if (bom) f.write("\xEF\xBB\xBF");
-    f.write(content.toUtf8());
-    f.close();
-    return true;
-}
-
-void DnsEngine::launchTunRunner(const QString &exePath, const QString &configPath, int session) {
-#ifdef _WIN32
-    auto failNow = [this](const QString &msg) {
-        m_connecting = false;
-        m_tunRunnerActive = false;
-        emit connectionStateChanged();
-        setStatus(msg);
-    };
-
-    const QString exeDir = QFileInfo(exePath).absolutePath();
-    if (!QFileInfo::exists(exeDir + "/wintun.dll")) {
-        failNow(trMsg("Hata: wintun.dll bulunamadı (usque.exe ile aynı klasörde olmalı).",
-                      "Error: wintun.dll not found (must be next to usque.exe)."));
-        return;
-    }
-
-    QString endpoint;
-    {
-        QFile cf(configPath);
-        if (cf.open(QIODevice::ReadOnly)) {
-            const QJsonObject o = QJsonDocument::fromJson(cf.readAll()).object();
-            endpoint = o.value("endpoint_h2_v4").toString().trimmed();
-            if (endpoint.isEmpty()) endpoint = o.value("endpoint_v4").toString().trimmed();
-        }
-    }
-    if (endpoint.isEmpty()) endpoint = "162.159.198.2";
-
-    const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-    QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
-    const QString dns1 = ipv4Re.match(prof.primaryIp.trimmed()).hasMatch() ? prof.primaryIp.trimmed() : "1.1.1.1";
-    const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
-
-    m_tunToken = QString::number(QDateTime::currentMSecsSinceEpoch());
-    m_tunSession = session;
-    m_tunPollTicks = 0;
-
-    const QString dir = QDir::toNativeSeparators(tunDir());
-    const QString stateFile = tunFile("tun_state", "txt");
-    const QString upBat = tunFile("tun_up", "bat");
-    const QString downBat = tunFile("tun_down", "bat");
-    const QString runner = tunFile("tun_runner", "ps1");
-
-    // Clean leftovers of older sessions (best effort)
-    const QStringList oldFiles = QDir(tunDir()).entryList({"tun_*_*.txt", "tun_*_*.bat", "tun_*_*.ps1", "tun_*_*.flag"}, QDir::Files);
-    for (const QString &old : oldFiles) {
-        QFile::remove(tunDir() + "/" + old);
-    }
-
-    writeTextFile(stateFile, "starting", false);
-
-    const QString upContent = QString(
-        "@echo off\r\n"
-        "setlocal\r\n"
-        "netsh interface ipv4 set interface \"%USQUE_IFACE%\" metric=1 >nul 2>&1\r\n"
-        "netsh interface ipv4 delete route prefix=0.0.0.0/1 interface=\"%USQUE_IFACE%\" >nul 2>&1\r\n"
-        "netsh interface ipv4 delete route prefix=128.0.0.0/1 interface=\"%USQUE_IFACE%\" >nul 2>&1\r\n"
-        "netsh interface ipv4 add route prefix=0.0.0.0/1 interface=\"%USQUE_IFACE%\" nexthop=0.0.0.0 metric=1 store=active >nul 2>&1\r\n"
-        "netsh interface ipv4 add route prefix=128.0.0.0/1 interface=\"%USQUE_IFACE%\" nexthop=0.0.0.0 metric=1 store=active >nul 2>&1\r\n"
-        "netsh interface ipv4 set dnsservers name=\"%USQUE_IFACE%\" source=static address=%1 register=none validate=no >nul 2>&1\r\n"
-        "netsh interface ipv4 add dnsservers name=\"%USQUE_IFACE%\" address=%2 index=2 validate=no >nul 2>&1\r\n"
-        "ipconfig /flushdns >nul 2>&1\r\n"
-        "(echo connected)> \"%3\"\r\n"
-    ).arg(dns1, dns2, stateFile);
-
-    const QString downContent = QString(
-        "@echo off\r\n"
-        "(echo reconnecting)> \"%1\"\r\n"
-    ).arg(stateFile);
-
-    const QString runnerContent = QString(
-        "param([string]$Usque,[string]$Config,[string]$Dir,[int]$ParentPid,[string]$Endpoint,[string]$Dns1,[string]$Dns2,\r\n"
-        "      [string]$StateFile,[string]$StopFile,[string]$UpBat,[string]$DownBat,[string]$LogFile,[string]$ErrFile)\r\n"
-        "$ErrorActionPreference = 'Continue'\r\n"
-        "Set-Content -Path $StateFile -Value 'starting' -Encoding ASCII\r\n"
-        "Remove-Item $StopFile -ErrorAction SilentlyContinue\r\n"
-        "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1\r\n"
-        "if (-not $r) { Add-Content $ErrFile 'No default gateway found'; Set-Content $StateFile 'failed' -Encoding ASCII; exit 1 }\r\n"
-        "$gw = $r.NextHop; $ifIdx = $r.InterfaceIndex\r\n"
-        "& route.exe delete $Endpoint 2>$null | Out-Null\r\n"
-        "& route.exe add $Endpoint mask 255.255.255.255 $gw metric 1 IF $ifIdx | Out-Null\r\n"
-        "$staticNs = ''\r\n"
-        "try { $guid = (Get-NetAdapter -InterfaceIndex $ifIdx -ErrorAction Stop).InterfaceGuid; $staticNs = (Get-ItemProperty \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$guid\" -ErrorAction Stop).NameServer } catch {}\r\n"
-        "$backup = Join-Path $Dir 'dns_backup.txt'\r\n"
-        "Set-Content -Path $backup -Value \"$ifIdx|$staticNs\" -Encoding ASCII\r\n"
-        "try { Set-DnsClientServerAddress -InterfaceIndex $ifIdx -ServerAddresses @($Dns1,$Dns2) } catch {}\r\n"
-        "Clear-DnsClientCache\r\n"
-        "$exeDir = Split-Path -Path $Usque -Parent\r\n"
-        "$argLine = \"-c `\"$Config`\" nativetun --http2 --always-reconnect -S -n YuYuDNS --on-connect `\"$UpBat`\" --on-disconnect `\"$DownBat`\"\"\r\n"
-        "$p = Start-Process -FilePath $Usque -ArgumentList $argLine -WorkingDirectory $exeDir -NoNewWindow -PassThru -RedirectStandardOutput $LogFile -RedirectStandardError $ErrFile\r\n"
-        "$requested = $false\r\n"
-        "while ($true) {\r\n"
-        "  Start-Sleep -Milliseconds 500\r\n"
-        "  if (Test-Path $StopFile) { $requested = $true; break }\r\n"
-        "  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { $requested = $true; break }\r\n"
-        "  if ($p.HasExited) { break }\r\n"
-        "}\r\n"
-        "if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {}; Start-Sleep -Milliseconds 500 }\r\n"
-        "& route.exe delete $Endpoint | Out-Null\r\n"
-        "try {\r\n"
-        "  if ($staticNs) { Set-DnsClientServerAddress -InterfaceIndex $ifIdx -ServerAddresses (($staticNs -split '[ ,]+') | Where-Object { $_ }) }\r\n"
-        "  else { Set-DnsClientServerAddress -InterfaceIndex $ifIdx -ResetServerAddresses }\r\n"
-        "  Remove-Item $backup -ErrorAction SilentlyContinue\r\n"
-        "} catch {}\r\n"
-        "Clear-DnsClientCache\r\n"
-        "Remove-Item $StopFile -ErrorAction SilentlyContinue\r\n"
-        "if ($requested) { Set-Content $StateFile 'stopped' -Encoding ASCII } else { Set-Content $StateFile 'failed' -Encoding ASCII }\r\n"
-    );
-
-    if (!writeTextFile(upBat, upContent, false) || !writeTextFile(downBat, downContent, false)
-        || !writeTextFile(runner, runnerContent, true)) {
-        failNow(trMsg("Hata: TUN betikleri yazılamadı.", "Error: could not write TUN helper scripts."));
-        return;
-    }
-
-    auto q = [](const QString &s) { return QString("\"%1\"").arg(s); };
-    const QString params = QString("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File %1 "
-                                   "-Usque %2 -Config %3 -Dir %4 -ParentPid %5 -Endpoint %6 -Dns1 %7 -Dns2 %8 "
-                                   "-StateFile %9 -StopFile %10 -UpBat %11 -DownBat %12 -LogFile %13 -ErrFile %14")
-                               .arg(q(runner), q(QDir::toNativeSeparators(exePath)), q(configPath), q(dir))
-                               .arg(QCoreApplication::applicationPid())
-                               .arg(endpoint, dns1, dns2, q(stateFile))
-                               .arg(q(tunFile("tun_stop", "flag")), q(upBat), q(downBat),
-                                    q(tunFile("tun_log", "txt")), q(tunFile("tun_err", "txt")));
-
-    const std::wstring wParams = params.toStdWString();
-    SHELLEXECUTEINFOW sei = {sizeof(SHELLEXECUTEINFOW)};
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"runas";
-    sei.lpFile = L"powershell.exe";
-    sei.lpParameters = wParams.c_str();
-    sei.nShow = SW_HIDE;
-
-    if (!ShellExecuteExW(&sei)) {
-        failNow(trMsg("Tam Sistem modu için Yönetici izni verilmedi (UAC iptal edildi).",
-                      "Administrator permission was denied for Full-System mode (UAC cancelled)."));
-        return;
-    }
-    if (sei.hProcess) CloseHandle(sei.hProcess);
-
-    m_tunRunnerActive = true;
-    setStatus(trMsg("WinTun adaptörü oluşturuluyor ve Cloudflare'a bağlanılıyor (TCP 443)...",
-                    "Creating WinTun adapter and connecting to Cloudflare (TCP 443)..."));
-    m_tunPollTimer->start();
-#else
-    Q_UNUSED(exePath); Q_UNUSED(configPath); Q_UNUSED(session);
-#endif
-}
-
-void DnsEngine::pollTunState() {
-    if (m_tunSession != m_sessionCounter || !m_tunRunnerActive) {
-        m_tunPollTimer->stop();
-        return;
-    }
-
-    QString state;
-    {
-        QFile f(tunFile("tun_state", "txt"));
-        if (f.open(QIODevice::ReadOnly)) state = QString::fromUtf8(f.readAll()).trimmed().toLower();
-    }
-
-    const bool dead = (state == "failed" || state == "stopped");
-
-    if (m_connected) {
-        if (dead) {
-            m_tunRunnerActive = false;
-            disconnectTunnel();
-            setStatus(trMsg("Tam Sistem tüneli kapandı • Ağ ayarları geri yüklendi. ", "Full-System tunnel closed • Network settings restored. ")
-                      + readTunLogTail());
-        }
-        return;
-    }
-
-    if (!m_connecting) {
-        m_tunPollTimer->stop();
-        return;
-    }
-
-    ++m_tunPollTicks;
-
-    if (state == "connected") {
-        m_tunPollTimer->stop();
-        setStatus(trMsg("Tünel kuruldu • Tüm trafik doğrulanıyor...", "Tunnel up • Verifying system-wide traffic..."));
-        verifyTunDirect(m_tunSession, 1);
-        return;
-    }
-
-    if (dead) {
-        m_tunPollTimer->stop();
-        m_tunRunnerActive = false;
-        m_connecting = false;
-        emit connectionStateChanged();
-        const QString tail = readTunLogTail();
-        setStatus(trMsg("Tam Sistem tüneli başlatılamadı. ", "Full-System tunnel failed to start. ")
-                  + (tail.isEmpty() ? QString() : tail));
-        return;
-    }
-
-    if (m_tunPollTicks > 100) { // ~50 s
-        disconnectTunnel();
-        setStatus(trMsg("Zaman aşımı: WinTun tüneli kurulamadı. ", "Timeout: WinTun tunnel could not be established. ")
-                  + readTunLogTail());
-    }
-}
-
-void DnsEngine::verifyTunDirect(int session, int attempt) {
-    if (session != m_sessionCounter || m_connected || !m_tunRunnerActive) return;
-
-    // No proxy on purpose: if WARP answers, the OS routing table really sends traffic through the tunnel
-    auto *nam = new QNetworkAccessManager(this);
-    nam->setProxy(QNetworkProxy::NoProxy);
-
-    QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
-
-    auto *timer = new QElapsedTimer();
-    timer->start();
-    QNetworkReply *reply = nam->get(req);
-
-    QTimer *timeout = new QTimer(reply);
-    timeout->setSingleShot(true);
-    connect(timeout, &QTimer::timeout, reply, [reply]() {
-        if (reply->isRunning()) reply->abort();
-    });
-    timeout->start(7000);
-
-    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt]() {
-        const qint64 elapsed = timer->elapsed();
-        delete timer;
-        const QString body = QString::fromUtf8(reply->readAll());
-        const bool ok = reply->error() == QNetworkReply::NoError
-                        && (body.contains("warp=on") || body.contains("warp=plus"));
-        reply->deleteLater();
-        nam->deleteLater();
-
-        if (session != m_sessionCounter || m_connected || !m_tunRunnerActive) return;
-
-        if (ok) {
-            const auto ipMatch = QRegularExpression("(?m)^ip=(.+)$").match(body);
-            if (ipMatch.hasMatch()) m_exitIp = ipMatch.captured(1).trimmed();
-            const auto coloMatch = QRegularExpression("(?m)^colo=(.+)$").match(body);
-            if (coloMatch.hasMatch()) {
-                m_coloCode = coloMatch.captured(1).trimmed().toUpper();
-                m_coloCity = mapColoToCity(m_coloCode, m_language);
-            }
-            m_currentLatencyMs = static_cast<int>(elapsed);
-            m_activeProtocolLabel = "WinTun • MASQUE HTTP/2 (TCP 443) • Tam Sistem";
-            m_dohNam->setProxy(QNetworkProxy::NoProxy);
-
-            m_connecting = false;
-            m_connected = true;
-            m_connectedSinceEpochSec = QDateTime::currentSecsSinceEpoch();
-            m_uptimeString = "00:00:00";
-            m_uptimeTimer->start();
-            m_keepaliveTimer->start();
-            m_tunPollTimer->start(); // keep watching the supervisor
-
-            setStatus(trMsg("Tam Sistem Aktif • Oyunlar, Discord, tarayıcılar ve DNS WARP üzerinden",
-                            "Full-System Active • Games, Discord, browsers and DNS through WARP"));
-            emit connectionStateChanged();
-            emit uptimeChanged();
-            emit tunnelDetailsChanged();
-            return;
-        }
-
-        if (attempt < 6) {
-            QTimer::singleShot(1200, this, [this, session, attempt]() { verifyTunDirect(session, attempt + 1); });
-        } else {
-            disconnectTunnel();
-            setStatus(trMsg("Tünel kuruldu ama trafik WARP'a yönlenmedi. ", "Tunnel came up but traffic is not routed through WARP. ")
-                      + readTunLogTail());
-        }
-    });
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YuYuDNS VERSION 1.0.0 LANGUAGES CXX)
+project(YuYuDNS VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +70,8 @@ target_link_libraries(YuYuDNS PRIVATE
     Qt6::Qml
     Qt6::QuickControls2
     Qt6::Network
+    iphlpapi
+    ws2_32
     wininet
     dwmapi
     advapi32
@@ -79,5 +81,9 @@ target_link_libraries(YuYuDNS PRIVATE
 
 if(MSVC)
     add_compile_options(/utf-8 /Oi /Ot /GF /Gy)
-    add_link_options(/OPT:REF /OPT:ICF)
+    add_link_options(
+        /OPT:REF
+        /OPT:ICF
+        "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
+    )
 endif()
