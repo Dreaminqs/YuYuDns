@@ -338,34 +338,6 @@ void DnsEngine::initProfiles() {
     });
 
     m_profiles.push_back({
-        "adguard",
-        "AdGuard DNS",
-        "Reklam & İzleyici Engelleyici",
-        "Ad & Tracker Blocker",
-        "Web sitelerindeki reklam, açılır pencere ve izleyici alan adlarını DNS katmanında engeller.",
-        "Blocks intrusive ad, pop-up, and tracker domains directly at the encrypted DNS layer.",
-        "94.140.14.14",
-        "94.140.15.15",
-        "https://dns.adguard-dns.com/dns-query",
-        -1,
-        true
-    });
-
-    m_profiles.push_back({
-        "quad9",
-        "Quad9 Security",
-        "Zararlı & Oltalama Koruması",
-        "Malware & Phishing Shield",
-        "İsviçre merkezli gizlilik ve zararlı alan adı filtreleme korumalı şifreli DNS.",
-        "Swiss-based privacy-first encrypted DNS blocking malicious and phishing hosts.",
-        "9.9.9.9",
-        "149.112.112.112",
-        "https://dns.quad9.net/dns-query",
-        -1,
-        false
-    });
-
-    m_profiles.push_back({
         "google",
         "Google Public DNS",
         "Yüksek Kararlılık",
@@ -380,15 +352,43 @@ void DnsEngine::initProfiles() {
     });
 
     m_profiles.push_back({
-        "mullvad",
-        "Mullvad Privacy DNS",
+        "adguard",
+        "AdGuard DNS",
+        "Reklam & İzleyici Engelleyici",
+        "Ad & Tracker Blocker",
+        "Web sitelerindeki reklam, açılır pencere ve izleyici alan adlarını DNS katmanında engeller.",
+        "Blocks intrusive ad, pop-up, and tracker domains directly at the encrypted DNS layer.",
+        "94.140.14.14",
+        "94.140.15.15",
+        "https://dns.adguard-dns.com/dns-query",
+        -1,
+        true
+    });
+
+    m_profiles.push_back({
+        "opendns",
+        "Cisco OpenDNS",
+        "Güvenlik & Hızlı Yanıt",
+        "Security & Fast Response",
+        "Cisco altyapısıyla oltalama korumalı, tüm bağlantı modlarıyla uyumlu şifreli DNS.",
+        "Cisco-backed phishing protection and reliable encrypted DNS across all modes.",
+        "208.67.222.222",
+        "208.67.220.220",
+        "https://doh.opendns.com/dns-query",
+        -1,
+        false
+    });
+
+    m_profiles.push_back({
+        "controld",
+        "Control D DNS",
         "Sıfır Kayıt • Gizlilik",
         "Zero-Log Privacy",
-        "İsveç merkezli, hiçbir DNS sorgu kaydı tutmayan saf gizlilik odaklı DoH.",
-        "Swedish audited zero-logging encrypted DNS-over-HTTPS service.",
-        "194.242.2.2",
-        "194.242.2.3",
-        "https://dns.mullvad.net/dns-query",
+        "Kayıt tutmayan, tüm ağ ve tünel modlarıyla tam uyumlu modern şifreli DNS.",
+        "Zero-logging modern encrypted DNS fully compatible with all network and tunnel modes.",
+        "76.76.2.0",
+        "76.76.10.0",
+        "https://freedns.controld.com/p0",
         -1,
         false
     });
@@ -635,6 +635,7 @@ void DnsEngine::disconnectTunnel() {
     m_activeProtocolLabel = trMsg("Beklemede", "Standby");
 
     m_dohNam->setProxy(QNetworkProxy::NoProxy);
+    m_dohNam->clearConnectionCache();
     m_pingNam->setProxy(QNetworkProxy::NoProxy);
     m_pingNam->clearConnectionCache();
     m_dnsCache.clear();
@@ -1119,7 +1120,13 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
     }
     args << "--always-reconnect";
     args << "-S";
-    args << "-d" << dns1 << "-d" << dns2;
+    args << "-d" << dns1;
+    if (!dns2.isEmpty() && dns2 != dns1) {
+        args << "-d" << dns2;
+    }
+    if (dns1 != "1.1.1.1" && dns2 != "1.1.1.1") {
+        args << "-d" << "1.1.1.1";
+    }
 
     proc->start(exePath, args);
 
@@ -1190,6 +1197,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
 
             const QNetworkProxy tunProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort));
             m_dohNam->setProxy(tunProxy);
+            m_dohNam->clearConnectionCache();
             m_pingNam->setProxy(tunProxy);
             m_pingNam->clearConnectionCache();
             m_dnsCache.clear();
@@ -1441,6 +1449,7 @@ void DnsEngine::runDnsBenchmark() {
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
         req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
+        req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         auto *timer = new QElapsedTimer();
         timer->start();
@@ -1744,6 +1753,7 @@ void DnsEngine::testDohDomain(const QString &domain) {
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     req.setRawHeader("Accept", "application/dns-message");
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     auto *timer = new QElapsedTimer();
     timer->start();

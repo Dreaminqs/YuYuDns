@@ -1175,63 +1175,95 @@ ApplicationWindow {
                         }
                     }
 
-                    // Custom DNS quick row
-                    RowLayout {
+                    // Custom DNS clean 2-row inputs (clipped so long URLs never overflow)
+                    ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        Rectangle {
-                            Layout.preferredWidth: 110
-                            height: 36
-                            radius: 7
-                            color: Qt.rgba(0, 0, 0, 0.35)
-                            border.color: Theme.btnBorder
-                            TextInput {
-                                id: cIp1
-                                anchors.fill: parent; anchors.margins: 8
-                                verticalAlignment: TextInput.AlignVCenter
-                                text: dnsEngine.customPrimaryIp
-                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 12
-                                selectByMouse: true
-                            }
-                        }
-                        Rectangle {
-                            Layout.preferredWidth: 110
-                            height: 36
-                            radius: 7
-                            color: Qt.rgba(0, 0, 0, 0.35)
-                            border.color: Theme.btnBorder
-                            TextInput {
-                                id: cIp2
-                                anchors.fill: parent; anchors.margins: 8
-                                verticalAlignment: TextInput.AlignVCenter
-                                text: dnsEngine.customSecondaryIp
-                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 12
-                                selectByMouse: true
-                            }
-                        }
-                        Rectangle {
+                        RowLayout {
                             Layout.fillWidth: true
-                            height: 36
-                            radius: 7
-                            color: Qt.rgba(0, 0, 0, 0.35)
-                            border.color: Theme.btnBorder
-                            TextInput {
-                                id: cDoh
-                                anchors.fill: parent; anchors.margins: 8
-                                verticalAlignment: TextInput.AlignVCenter
-                                text: dnsEngine.customDohUrl
-                                color: Theme.textPrimary; font.family: Theme.monoFont; font.pixelSize: 11
-                                selectByMouse: true
+                            spacing: 8
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 36
+                                radius: 7
+                                clip: true
+                                color: Qt.rgba(0, 0, 0, 0.35)
+                                border.color: Theme.btnBorder
+                                TextInput {
+                                    id: cIp1
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: dnsEngine.customPrimaryIp
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12
+                                    selectByMouse: true
+                                    clip: true
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 36
+                                radius: 7
+                                clip: true
+                                color: Qt.rgba(0, 0, 0, 0.35)
+                                border.color: Theme.btnBorder
+                                TextInput {
+                                    id: cIp2
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: dnsEngine.customSecondaryIp
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12
+                                    selectByMouse: true
+                                    clip: true
+                                }
                             }
                         }
-                        GlassButton {
-                            implicitHeight: 36
-                            pixelSize: 12
-                            text: I18n.t("customDnsSave")
-                            onClicked: {
-                                dnsEngine.saveCustomDns(cIp1.text, cIp2.text, cDoh.text);
-                                window.showDnsModal = false;
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 36
+                                radius: 7
+                                clip: true
+                                color: Qt.rgba(0, 0, 0, 0.35)
+                                border.color: Theme.btnBorder
+                                TextInput {
+                                    id: cDoh
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: dnsEngine.customDohUrl
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 11
+                                    selectByMouse: true
+                                    clip: true
+                                }
+                            }
+
+                            GlassButton {
+                                implicitHeight: 36
+                                pixelSize: 12
+                                accentFill: true
+                                text: I18n.t("customDnsSave")
+                                onClicked: {
+                                    dnsEngine.saveCustomDns(cIp1.text, cIp2.text, cDoh.text);
+                                    window.showDnsModal = false;
+                                }
                             }
                         }
                     }
