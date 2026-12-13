@@ -6,10 +6,12 @@
 #include <QQuickWindow>
 #include <QFont>
 #include <QIcon>
+#include <QTimer>
 #include <cstdlib>
 
 #include "core/DnsEngine.h"
 #include "core/TrayManager.h"
+#include "core/UpdateManager.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -234,7 +236,11 @@ int main(int argc, char *argv[]) {
 
     DnsEngine dnsEngine;
     TrayManager trayManager;
+    UpdateManager updateManager;
     trayManager.showTrayIcon();
+
+    QObject::connect(&updateManager, &UpdateManager::requestPrepareForUpdateQuit,
+                     &dnsEngine, &DnsEngine::prepareForQuit);
 
     QObject::connect(&dnsEngine, &DnsEngine::connectionStateChanged, &trayManager, [&]() {
         trayManager.setTunnelConnected(dnsEngine.isConnected());
@@ -249,9 +255,15 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, &QCoreApplication::aboutToQuit,
                      &dnsEngine, &DnsEngine::prepareForQuit);
 
+    // Silent background update check 3 seconds after launch (same as YuYuInstaller)
+    QTimer::singleShot(3000, &updateManager, [&updateManager]() {
+        updateManager.checkForUpdates(true);
+    });
+
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("dnsEngine", &dnsEngine);
     engine.rootContext()->setContextProperty("trayManager", &trayManager);
+    engine.rootContext()->setContextProperty("updateManager", &updateManager);
 
     QObject::connect(
         &engine,

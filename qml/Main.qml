@@ -17,6 +17,9 @@ ApplicationWindow {
     property bool forceQuitting: false
     property bool showDnsModal: false
     property bool showToolsModal: false
+    property bool showChangelogModal: false
+    property bool showUpdateModal: false
+    property bool showCloseModal: false
     readonly property bool activelyVisible: window.visible
                                             && window.visibility !== Window.Minimized
                                             && window.visibility !== Window.Hidden
@@ -50,12 +53,20 @@ ApplicationWindow {
     }
 
     onClosing: function(close) {
-        if (!forceQuitting && dnsEngine.connected && dnsEngine.minimizeToTray) {
+        if (!forceQuitting && (dnsEngine.connected || dnsEngine.connecting)) {
             close.accepted = false;
-            window.hide();
-            trayManager.showNotification(I18n.t("trayBalloonTitle"), I18n.t("trayBalloonMsg"));
+            window.showCloseModal = true;
         } else {
             dnsEngine.prepareForQuit();
+        }
+    }
+
+    Connections {
+        target: updateManager
+        function onUpdateCheckFinished(updateAvailable, version, silent) {
+            if (updateAvailable) {
+                window.showUpdateModal = true;
+            }
         }
     }
 
@@ -978,7 +989,37 @@ ApplicationWindow {
                     font.pixelSize: 12
                 }
 
-                // Right Tools & Language Buttons
+                // Right Changelog, Tools & Language Buttons
+                Item {
+                    implicitWidth: changelogBtn.implicitWidth
+                    implicitHeight: 34
+
+                    GlassButton {
+                        id: changelogBtn
+                        ghost: true
+                        implicitHeight: 34
+                        implicitWidth: 92
+                        pixelSize: 12
+                        text: I18n.t("changelogBtn")
+                        onClicked: {
+                            window.showChangelogModal = true;
+                            updateManager.fetchChangelog(false);
+                        }
+                    }
+
+                    Rectangle {
+                        visible: updateManager.updateAvailable
+                        width: 7
+                        height: 7
+                        radius: 4
+                        color: Theme.accent
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: 5
+                        anchors.rightMargin: 6
+                    }
+                }
+
                 GlassButton {
                     ghost: true
                     implicitHeight: 36
@@ -1371,6 +1412,458 @@ ApplicationWindow {
                         GlassSwitch {
                             checked: dnsEngine.minimizeToTray
                             onToggled: function(v) { dnsEngine.minimizeToTray = v; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // MODAL 3: Live GitHub Changelog & Update Check Sheet
+        // ═══════════════════════════════════════════════════════════════════
+        Rectangle {
+            visible: window.showChangelogModal
+            anchors.fill: parent
+            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            z: 50
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: window.showChangelogModal = false
+            }
+
+            Rectangle {
+                width: 560
+                height: 490
+                anchors.centerIn: parent
+                radius: 14
+                color: "#1b1d26"
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 18
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            text: I18n.t("changelogTitle")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.Bold
+                        }
+
+                        Rectangle {
+                            height: 20
+                            width: verBadgeTxt.implicitWidth + 12
+                            radius: 10
+                            color: Qt.rgba(76/255, 194/255, 255/255, 0.16)
+                            Text {
+                                id: verBadgeTxt
+                                anchors.centerIn: parent
+                                text: "v" + updateManager.currentVersion
+                                color: Theme.accent
+                                font.family: Theme.monoFont
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        GlassButton {
+                            implicitHeight: 32
+                            pixelSize: 12
+                            text: updateManager.checking ? I18n.t("checkingUpdate") : I18n.t("checkUpdateBtn")
+                            onClicked: updateManager.checkForUpdates(false)
+                        }
+
+                        GlassButton {
+                            ghost: true
+                            implicitHeight: 32
+                            pixelSize: 12
+                            text: I18n.t("refreshBtn")
+                            onClicked: updateManager.fetchChangelog(true)
+                        }
+
+                        GlassButton {
+                            ghost: true
+                            implicitHeight: 32
+                            pixelSize: 12
+                            text: I18n.t("closeBtn")
+                            onClicked: window.showChangelogModal = false
+                        }
+                    }
+
+                    // Update status bar inside Changelog modal
+                    Rectangle {
+                        visible: updateManager.statusMessage !== ""
+                        Layout.fillWidth: true
+                        height: 36
+                        radius: 8
+                        color: updateManager.updateAvailable
+                               ? Qt.rgba(76/255, 194/255, 255/255, 0.14)
+                               : Qt.rgba(1, 1, 1, 0.05)
+                        border.width: 1
+                        border.color: updateManager.updateAvailable
+                                      ? Qt.rgba(76/255, 194/255, 255/255, 0.35)
+                                      : Qt.rgba(1, 1, 1, 0.10)
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: updateManager.statusMessage
+                                color: updateManager.updateAvailable ? Theme.accent : Theme.textSecondary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+
+                            GlassButton {
+                                visible: updateManager.updateAvailable && !updateManager.downloading
+                                accentFill: true
+                                implicitHeight: 26
+                                pixelSize: 11
+                                text: I18n.t("updateNowBtn")
+                                onClicked: {
+                                    window.showChangelogModal = false;
+                                    window.showUpdateModal = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // Error or loading state
+                    Text {
+                        visible: updateManager.changelogError !== ""
+                        Layout.fillWidth: true
+                        text: updateManager.changelogError
+                        color: Theme.accentAmber
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+
+                    // Scrollable commit list
+                    ListView {
+                        id: commitList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 8
+                        model: updateManager.changelogItems
+
+                        Text {
+                            visible: commitList.count === 0 && updateManager.changelogError === ""
+                            anchors.centerIn: parent
+                            text: I18n.t("noCommitsYet")
+                            color: Theme.textMuted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+
+                        delegate: Rectangle {
+                            width: commitList.width
+                            implicitHeight: commitCol.implicitHeight + 18
+                            radius: 8
+                            color: cMa.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(1, 1, 1, 0.045)
+                            border.width: 1
+                            border.color: Qt.rgba(1, 1, 1, 0.10)
+
+                            Column {
+                                id: commitCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 10
+                                spacing: 4
+
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Rectangle {
+                                        height: 18
+                                        width: shaTxt.implicitWidth + 10
+                                        radius: 5
+                                        color: Qt.rgba(76/255, 194/255, 255/255, 0.14)
+                                        Text {
+                                            id: shaTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.sha
+                                            color: Theme.accent
+                                            font.family: Theme.monoFont
+                                            font.pixelSize: 11
+                                        }
+                                    }
+
+                                    Text {
+                                        text: modelData.author
+                                        color: Theme.textMuted
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        text: modelData.date
+                                        color: Theme.textMuted
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: modelData.title
+                                    color: Theme.textPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            MouseArea {
+                                id: cMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (modelData.url && modelData.url !== "") {
+                                        Qt.openUrlExternally(modelData.url);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // MODAL 4: Auto-Update Dialog (same workflow as YuYuInstaller)
+        // ═══════════════════════════════════════════════════════════════════
+        Rectangle {
+            visible: window.showUpdateModal
+            anchors.fill: parent
+            color: Qt.rgba(6/255, 8/255, 14/255, 0.76)
+            z: 60
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    if (!updateManager.downloading) window.showUpdateModal = false;
+                }
+            }
+
+            Rectangle {
+                width: 460
+                implicitHeight: updCol.implicitHeight + 36
+                anchors.centerIn: parent
+                radius: 14
+                color: "#1b1d26"
+                border.color: Qt.rgba(76/255, 194/255, 255/255, 0.35)
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    id: updCol
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: I18n.t("updateModalTitle")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.Bold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: "v" + updateManager.currentVersion + " → " + updateManager.latestVersion
+                            color: Theme.accent
+                            font.family: Theme.monoFont
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Text {
+                        visible: updateManager.releaseNotes !== ""
+                        Layout.fillWidth: true
+                        text: updateManager.releaseNotes
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 8
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: updateManager.statusMessage
+                        color: Theme.textSecondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 12
+                    }
+
+                    // Download progress bar
+                    Rectangle {
+                        visible: updateManager.downloading || updateManager.downloadProgress > 0
+                        Layout.fillWidth: true
+                        height: 8
+                        radius: 4
+                        color: Qt.rgba(1, 1, 1, 0.10)
+                        clip: true
+
+                        Rectangle {
+                            height: parent.height
+                            width: parent.width * (updateManager.downloadProgress / 100.0)
+                            radius: 4
+                            color: Theme.accent
+                            Behavior on width { NumberAnimation { duration: 120 } }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            visible: !updateManager.downloading
+                            text: I18n.t("updateLaterBtn")
+                            onClicked: window.showUpdateModal = false
+                        }
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            visible: updateManager.downloading
+                            text: I18n.t("cancelBtn")
+                            onClicked: {
+                                updateManager.cancelDownload();
+                                window.showUpdateModal = false;
+                            }
+                        }
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            visible: !updateManager.downloading
+                            accentFill: true
+                            text: I18n.t("updateNowBtn")
+                            onClicked: updateManager.startDownloadAndInstall()
+                        }
+                    }
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // MODAL 5: Close Confirmation Dialog (when tunnel is active)
+        // ═══════════════════════════════════════════════════════════════════
+        Rectangle {
+            visible: window.showCloseModal
+            anchors.fill: parent
+            color: Qt.rgba(6/255, 8/255, 14/255, 0.76)
+            z: 70
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: window.showCloseModal = false
+            }
+
+            Rectangle {
+                width: 440
+                implicitHeight: closeCol.implicitHeight + 36
+                anchors.centerIn: parent
+                radius: 14
+                color: "#1b1d26"
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    id: closeCol
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 14
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: I18n.t("closeModalTitle")
+                        color: Theme.textPrimary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 16
+                        font.weight: Font.Bold
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: I18n.t("closeModalBody")
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        lineHeight: 1.4
+                        wrapMode: Text.WordWrap
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        GlassButton {
+                            Layout.fillWidth: true
+                            accentFill: true
+                            text: I18n.t("closeKeepTrayBtn")
+                            onClicked: {
+                                window.showCloseModal = false;
+                                window.hide();
+                                trayManager.showNotification(I18n.t("trayBalloonTitle"), I18n.t("trayBalloonMsg"));
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            GlassButton {
+                                Layout.fillWidth: true
+                                textColorOverride: "#ff7b72"
+                                text: I18n.t("closeResetQuitBtn")
+                                onClicked: {
+                                    window.showCloseModal = false;
+                                    window.forceQuitting = true;
+                                    dnsEngine.prepareForQuit();
+                                    Qt.quit();
+                                }
+                            }
+
+                            GlassButton {
+                                implicitWidth: 96
+                                ghost: true
+                                text: I18n.t("cancelBtn")
+                                onClicked: window.showCloseModal = false
+                            }
                         }
                     }
                 }

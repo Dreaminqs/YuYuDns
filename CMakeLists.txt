@@ -27,6 +27,8 @@ qt_add_executable(YuYuDNS
     src/core/DnsEngine.cpp
     src/core/TrayManager.h
     src/core/TrayManager.cpp
+    src/core/UpdateManager.h
+    src/core/UpdateManager.cpp
     app.rc
 )
 
