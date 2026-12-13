@@ -35,7 +35,10 @@ data class UiState(
     val changelog: List<ChangelogCommit> = emptyList(),
     val changelogLoading: Boolean = false,
     val changelogError: String = "",
-    val updateInfo: ReleaseUpdateInfo = ReleaseUpdateInfo()
+    val updateInfo: ReleaseUpdateInfo = ReleaseUpdateInfo(),
+    val updateDownloading: Boolean = false,
+    val updateProgress: Int = 0,
+    val updateError: String = ""
 ) {
     val activeProfile: DnsProfile
         get() = profiles.getOrElse(selectedProfileIndex) { profiles.first() }

@@ -1,5 +1,6 @@
 package com.yuyudev.yuyudns.dns
 
+import android.os.Build
 import com.yuyudev.yuyudns.model.ChangelogCommit
 import com.yuyudev.yuyudns.model.DnsProfile
 import com.yuyudev.yuyudns.model.ReleaseUpdateInfo
@@ -274,15 +275,25 @@ class DohClient {
                 val tag = obj.optString("tag_name").trim()
                 val notes = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets") ?: JSONArray()
-                var apkUrl = ""
+                val isX86 = Build.SUPPORTED_ABIS.any { it.contains("x86", ignoreCase = true) }
+                var preferredApk = ""
+                var fallbackApk = ""
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
                     val name = a.optString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = a.optString("browser_download_url")
+                    if (!name.endsWith(".apk", ignoreCase = true)) continue
+                    val url = a.optString("browser_download_url")
+                    if (fallbackApk.isEmpty()) fallbackApk = url
+                    val isX86Asset = name.contains("x86", ignoreCase = true)
+                    if (isX86 && isX86Asset) {
+                        preferredApk = url
+                        break
+                    } else if (!isX86 && !isX86Asset) {
+                        preferredApk = url
                         break
                     }
                 }
+                val apkUrl = preferredApk.ifEmpty { fallbackApk }
                 ReleaseUpdateInfo(
                     latestVersion = tag,
                     releaseNotes = notes,

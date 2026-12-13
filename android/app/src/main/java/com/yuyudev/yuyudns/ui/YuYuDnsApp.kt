@@ -83,6 +83,7 @@ import com.yuyudev.yuyudns.R
 import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.state.UiState
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
+import com.yuyudev.yuyudns.update.ApkUpdater
 import com.yuyudev.yuyudns.vpn.YuYuDnsVpnService
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -113,6 +114,33 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
     var showDnsSheet by remember { mutableStateOf(false) }
     var showChangelogSheet by remember { mutableStateOf(false) }
     var queryDomain by remember { mutableStateOf("") }
+
+    fun triggerUpdate() {
+        val upd = state.updateInfo
+        if (state.updateDownloading) return
+        if (upd.apkDownloadUrl.isBlank()) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Dreaminqs/YuYuDns/releases/latest"))
+                )
+            }
+            return
+        }
+        scope.launch {
+            YuYuDnsRepository.updateState {
+                it.copy(updateDownloading = true, updateProgress = 0, updateError = "")
+            }
+            val res = ApkUpdater.downloadAndInstall(context, upd.apkDownloadUrl) { pct ->
+                YuYuDnsRepository.updateState { it.copy(updateProgress = pct) }
+            }
+            YuYuDnsRepository.updateState {
+                it.copy(
+                    updateDownloading = false,
+                    updateError = res.exceptionOrNull()?.localizedMessage.orEmpty()
+                )
+            }
+        }
+    }
 
     // Silent GitHub update check on startup
     LaunchedEffect(Unit) {
@@ -182,6 +210,15 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                         YuYuDnsRepository.setLanguage(context, if (isEn) "tr" else "en")
                     }
                 )
+
+                // 1.5. Auto-Update Banner (shown when a newer GitHub Release is available)
+                if (state.updateInfo.updateAvailable) {
+                    UpdateBannerCard(
+                        state = state,
+                        isEn = isEn,
+                        onUpdate = { triggerUpdate() }
+                    )
+                }
 
                 // 2. Hero Shield Card (Dotted Ring + Power Orb + Connect Button + Telemetry)
                 ShieldHeroCard(
@@ -281,6 +318,7 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     state = state,
                     isEn = isEn,
                     onRefresh = { scope.launch { loadChangelog() } },
+                    onUpdate = { triggerUpdate() },
                     onOpenUrl = { url ->
                         runCatching {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -934,10 +972,78 @@ private fun DnsPickerSheetContent(
 }
 
 @Composable
+private fun UpdateBannerCard(
+    state: UiState,
+    isEn: Boolean,
+    onUpdate: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0x264CC2FF),
+        border = BorderStroke(1.dp, AccentCyan)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = (if (isEn) "Update available: " else "Yeni sürüm: ") + state.updateInfo.latestVersion,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (state.updateDownloading) {
+                        Text(
+                            text = if (isEn) "Downloading... ${state.updateProgress}%" else "İndiriliyor... %${state.updateProgress}",
+                            color = AccentCyan,
+                            fontSize = 11.sp
+                        )
+                    } else if (state.updateError.isNotEmpty()) {
+                        Text(
+                            text = state.updateError,
+                            color = AccentAmber,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Button(
+                    onClick = onUpdate,
+                    enabled = !state.updateDownloading,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentCyan,
+                        contentColor = AccentDarkText
+                    )
+                ) {
+                    Text(
+                        text = if (state.updateDownloading) {
+                            "${state.updateProgress}%"
+                        } else if (isEn) {
+                            "Update"
+                        } else {
+                            "Güncelle"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChangelogSheetContent(
     state: UiState,
     isEn: Boolean,
     onRefresh: () -> Unit,
+    onUpdate: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
     Column(
@@ -964,28 +1070,11 @@ private fun ChangelogSheetContent(
         }
 
         if (state.updateInfo.updateAvailable) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0x264CC2FF),
-                border = BorderStroke(1.dp, AccentCyan)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = (if (isEn) "New version: " else "Yeni sürüm: ") + state.updateInfo.latestVersion,
-                        color = AccentCyan,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    val dlUrl = state.updateInfo.apkDownloadUrl.ifBlank { "https://github.com/Dreaminqs/YuYuDns/releases/latest" }
-                    TextButton(onClick = { onOpenUrl(dlUrl) }) {
-                        Text(if (isEn) "Download" else "İndir", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+            UpdateBannerCard(
+                state = state,
+                isEn = isEn,
+                onUpdate = onUpdate
+            )
         }
 
         if (state.changelogError.isNotEmpty()) {
