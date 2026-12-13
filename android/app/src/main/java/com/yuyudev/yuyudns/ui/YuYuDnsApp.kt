@@ -196,7 +196,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                         val wasActive = state.connected || state.connecting
                         YuYuDnsRepository.setConnectionMode(context, newMode)
                         if (wasActive) {
-                            YuYuDnsVpnService.stop(context)
                             YuYuDnsVpnService.start(context)
                         }
                     }
@@ -257,7 +256,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                         val wasActive = state.connected
                         YuYuDnsRepository.selectProfile(context, idx)
                         if (wasActive && state.connectionMode != ConnectionMode.DOH_ONLY) {
-                            YuYuDnsVpnService.stop(context)
                             YuYuDnsVpnService.start(context)
                         }
                         if (idx != state.profiles.lastIndex) showDnsSheet = false
