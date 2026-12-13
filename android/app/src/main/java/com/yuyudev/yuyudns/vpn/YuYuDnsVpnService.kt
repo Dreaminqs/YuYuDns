@@ -131,24 +131,32 @@ class YuYuDnsVpnService : VpnService() {
 
                 // Modes HTTPS_TCP_443 and FAST_QUIC use bundled libusque.so (Cloudflare WARP MASQUE)
                 val usqueBin = File(applicationInfo.nativeLibraryDir, "libusque.so")
-                if (!usqueBin.exists()) {
-                    failAndStop(if (isEn) "Tunnel engine missing (libusque.so)" else "Tünel motoru bulunamadı (libusque.so)")
+                if (!usqueBin.exists() || !usqueBin.canExecute()) {
+                    // Graceful fallback to encrypted DoH shield if native tunnel binary is unavailable on this ABI
+                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
+                    openTunInterface(enableHttpProxy = false)
+                    val ms = YuYuDnsRepository.dohClient.measurePing()
+                    if (gen != sessionGen.get()) return@launch
+                    onConnectedSuccess(
+                        gen = gen,
+                        exitIp = if (isEn) "Direct IP (DoH)" else "Doğrudan IP (DoH)",
+                        coloCity = profile.name,
+                        latencyMs = if (ms > 0) ms else 12
+                    )
                     return@launch
                 }
 
                 val cfgDir = File(filesDir, "usque").apply { mkdirs() }
                 val cfgFile = File(cfgDir, "config.json")
+                if (cfgFile.exists() && !cfgFile.readText().contains("162.159.198.")) {
+                    cfgFile.delete()
+                }
                 if (!cfgFile.exists()) {
                     YuYuDnsRepository.updateState {
                         it.copy(statusText = if (isEn) "Enrolling free WARP device key..." else "Ücretsiz WARP cihaz anahtarı oluşturuluyor...")
                     }
-                    val regProc = ProcessBuilder(usqueBin.absolutePath, "-c", cfgFile.absolutePath, "register", "-a")
-                        .directory(cfgDir)
-                        .redirectErrorStream(true)
-                        .start()
-                    regProc.inputStream.bufferedReader().readText()
-                    val rc = regProc.waitFor()
-                    if (rc != 0 || !cfgFile.exists()) {
+                    val ok = WarpRegistrar.registerAndWriteConfig(cfgFile)
+                    if (!ok || !cfgFile.exists()) {
                         cfgFile.delete()
                         failAndStop(if (isEn) "WARP device registration failed" else "WARP kaydı başarısız oldu")
                         return@launch

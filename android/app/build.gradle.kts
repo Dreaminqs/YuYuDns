@@ -16,7 +16,7 @@ android {
         versionName = "1.1.2"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 

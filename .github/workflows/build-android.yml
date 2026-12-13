@@ -20,13 +20,17 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Download usque ARM64 binary
+      - name: Download usque ARM64 & x86_64 binaries
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          curl -fL -o /tmp/usque_android.zip https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip
-          unzip -o /tmp/usque_android.zip -d /tmp/usque_extract
-          cp "$(find /tmp/usque_extract -type f -name usque | head -n 1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
+          curl -fL -o /tmp/usque_arm64.zip https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip
+          unzip -o /tmp/usque_arm64.zip -d /tmp/usque_arm64
+          cp "$(find /tmp/usque_arm64 -type f -name usque | head -n 1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          curl -fL -o /tmp/usque_x64.zip https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_linux_amd64.zip
+          unzip -o /tmp/usque_x64.zip -d /tmp/usque_x64
+          cp "$(find /tmp/usque_x64 -type f -name usque | head -n 1)" android/app/src/main/jniLibs/x86_64/libusque.so
+          chmod +x android/app/src/main/jniLibs/x86_64/libusque.so
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
