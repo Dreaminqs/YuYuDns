@@ -1792,10 +1792,10 @@ ApplicationWindow {
             }
 
             Rectangle {
-                width: 440
-                implicitHeight: closeCol.implicitHeight + 36
+                width: 340
+                implicitHeight: closeCol.implicitHeight + 32
                 anchors.centerIn: parent
-                radius: 14
+                radius: 12
                 color: "#1b1d26"
                 border.color: Qt.rgba(1, 1, 1, 0.18)
                 border.width: 1
@@ -1805,15 +1805,15 @@ ApplicationWindow {
                 ColumnLayout {
                     id: closeCol
                     anchors.fill: parent
-                    anchors.margins: 20
-                    spacing: 14
+                    anchors.margins: 16
+                    spacing: 10
 
                     Text {
                         Layout.fillWidth: true
                         text: I18n.t("closeModalTitle")
                         color: Theme.textPrimary
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: 14
                         font.weight: Font.Bold
                     }
 
@@ -1822,17 +1822,19 @@ ApplicationWindow {
                         text: I18n.t("closeModalBody")
                         color: Theme.textSecondary
                         font.family: Theme.fontFamily
-                        font.pixelSize: 13
-                        lineHeight: 1.4
+                        font.pixelSize: 12
+                        lineHeight: 1.35
                         wrapMode: Text.WordWrap
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 7
 
                         GlassButton {
                             Layout.fillWidth: true
+                            implicitHeight: 36
+                            pixelSize: 13
                             accentFill: true
                             text: I18n.t("closeKeepTrayBtn")
                             onClicked: {
@@ -1844,10 +1846,12 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
 
                             GlassButton {
                                 Layout.fillWidth: true
+                                implicitHeight: 36
+                                pixelSize: 12
                                 textColorOverride: "#ff7b72"
                                 text: I18n.t("closeResetQuitBtn")
                                 onClicked: {
@@ -1859,7 +1863,9 @@ ApplicationWindow {
                             }
 
                             GlassButton {
-                                implicitWidth: 96
+                                implicitWidth: 76
+                                implicitHeight: 36
+                                pixelSize: 12
                                 ghost: true
                                 text: I18n.t("cancelBtn")
                                 onClicked: window.showCloseModal = false
