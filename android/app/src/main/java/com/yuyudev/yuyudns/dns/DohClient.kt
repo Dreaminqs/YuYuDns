@@ -1,0 +1,312 @@
+package com.yuyudev.yuyudns.dns
+
+import com.yuyudev.yuyudns.model.ChangelogCommit
+import com.yuyudev.yuyudns.model.DnsProfile
+import com.yuyudev.yuyudns.model.ReleaseUpdateInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Shared HTTP/2 OkHttp engine with:
+ * - 0 ms in-memory DNS TTL cache (512 entries)
+ * - Parallel DoH benchmarking across all profiles
+ * - Cloudflare WARP trace & keep-alive ping
+ * - Live GitHub Changelog & Releases update check
+ */
+class DohClient {
+
+    private data class CacheEntry(val response: ByteArray, val expiresAtMs: Long)
+
+    private val dnsCache = ConcurrentHashMap<String, CacheEntry>()
+    private val dnsMediaType = "application/dns-message".toMediaType()
+
+    private val directClient: OkHttpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var proxyClient: OkHttpClient? = null
+
+    fun setLocalProxyPort(port: Int?) {
+        proxyClient = if (port != null && port > 0) {
+            directClient.newBuilder()
+                .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+                .build()
+        } else {
+            null
+        }
+        clearCache()
+    }
+
+    private fun activeClient(): OkHttpClient = proxyClient ?: directClient
+
+    fun clearCache() {
+        dnsCache.clear()
+    }
+
+    fun resolveWireSync(dohUrl: String, queryPayload: ByteArray): ByteArray? {
+        if (queryPayload.size < 12) return null
+        val isStdQuery = (queryPayload[2].toInt() and 0xF8) == 0
+        val cacheKey = if (isStdQuery) {
+            queryPayload.copyOfRange(2, queryPayload.size).joinToString("") { "%02x".format(it) }
+        } else {
+            null
+        }
+
+        if (cacheKey != null) {
+            val now = System.currentTimeMillis()
+            val entry = dnsCache[cacheKey]
+            if (entry != null) {
+                if (now < entry.expiresAtMs && entry.response.size >= 12) {
+                    val copy = entry.response.copyOf()
+                    copy[0] = queryPayload[0]
+                    copy[1] = queryPayload[1]
+                    return copy
+                } else {
+                    dnsCache.remove(cacheKey)
+                }
+            }
+        }
+
+        val req = Request.Builder()
+            .url(dohUrl)
+            .header("Accept", "application/dns-message")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .post(queryPayload.toRequestBody(dnsMediaType))
+            .build()
+
+        return try {
+            activeClient().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                if (bytes.size < 12) return null
+
+                val rcode = bytes[3].toInt() and 0x0F
+                val hasAnswers = (bytes[6].toInt() != 0 || bytes[7].toInt() != 0)
+                if (cacheKey != null && rcode == 0 && hasAnswers) {
+                    val now = System.currentTimeMillis()
+                    if (dnsCache.size >= 512) {
+                        dnsCache.entries.removeIf { now >= it.value.expiresAtMs }
+                        if (dnsCache.size >= 512) dnsCache.clear()
+                    }
+                    val ttlSec = DnsWire.extractClampedTtlSeconds(bytes)
+                    dnsCache[cacheKey] = CacheEntry(bytes, now + ttlSec * 1000L)
+                }
+                bytes
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun queryDomain(dohUrl: String, domain: String): Pair<List<String>, Int> = withContext(Dispatchers.IO) {
+        val wire = DnsWire.buildQuery(domain)
+        val t0 = System.nanoTime()
+        val req = Request.Builder()
+            .url(dohUrl)
+            .header("Accept", "application/dns-message")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .post(wire.toRequestBody(dnsMediaType))
+            .build()
+        try {
+            activeClient().newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                if (!resp.isSuccessful) return@withContext emptyList<String>() to -1
+                val body = resp.body?.bytes() ?: return@withContext emptyList<String>() to -1
+                DnsWire.parseARecords(body) to ms
+            }
+        } catch (_: Exception) {
+            emptyList<String>() to -1
+        }
+    }
+
+    suspend fun benchmarkProfiles(profiles: List<DnsProfile>): List<DnsProfile> = coroutineScope {
+        val wire = DnsWire.buildQuery("cloudflare.com", 0x2468)
+        profiles.map { profile ->
+            async(Dispatchers.IO) {
+                val t0 = System.nanoTime()
+                val req = Request.Builder()
+                    .url(profile.dohUrl)
+                    .header("Accept", "application/dns-message")
+                    .header("User-Agent", "YuYuDNS-Android/1.1.2")
+                    .post(wire.toRequestBody(dnsMediaType))
+                    .build()
+                val latency = try {
+                    activeClient().newCall(req).execute().use { resp ->
+                        val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                        if (resp.isSuccessful && (resp.body?.bytes()?.size ?: 0) >= 12) ms else -2
+                    }
+                } catch (_: Exception) {
+                    -2
+                }
+                profile.copy(latencyMs = latency)
+            }
+        }.awaitAll()
+    }
+
+    data class TraceResult(val warpOn: Boolean, val ip: String, val colo: String, val latencyMs: Int)
+
+    suspend fun checkCloudflareTrace(viaProxyPort: Int? = null): TraceResult = withContext(Dispatchers.IO) {
+        val client = if (viaProxyPort != null) {
+            directClient.newBuilder()
+                .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", viaProxyPort)))
+                .connectTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+        } else {
+            activeClient()
+        }
+        val req = Request.Builder()
+            .url("https://www.cloudflare.com/cdn-cgi/trace")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .get()
+            .build()
+        val t0 = System.nanoTime()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                val body = resp.body?.string().orEmpty()
+                val lines = body.lines().associate { line ->
+                    val k = line.substringBefore('=', "")
+                    val v = line.substringAfter('=', "")
+                    k to v
+                }
+                val warp = lines["warp"].orEmpty()
+                TraceResult(
+                    warpOn = resp.isSuccessful && (warp == "on" || warp == "plus"),
+                    ip = lines["ip"].orEmpty(),
+                    colo = lines["colo"].orEmpty().uppercase(),
+                    latencyMs = ms
+                )
+            }
+        } catch (_: Exception) {
+            TraceResult(false, "", "", -1)
+        }
+    }
+
+    suspend fun measurePing(): Int = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("https://cp.cloudflare.com/generate_204")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .get()
+            .build()
+        val t0 = System.nanoTime()
+        try {
+            activeClient().newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                if (resp.code == 204 || resp.code == 200) ms else -1
+            }
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    suspend fun fetchGitHubChangelog(): Result<List<ChangelogCommit>> = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .get()
+            .build()
+        try {
+            activeClient().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}"))
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                val fmt = DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm").withZone(ZoneId.systemDefault())
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val commit = obj.optJSONObject("commit") ?: continue
+                        val authorObj = commit.optJSONObject("author")
+                        val iso = authorObj?.optString("date").orEmpty()
+                        val dateText = runCatching { fmt.format(Instant.parse(iso)) }.getOrDefault(iso)
+                        add(
+                            ChangelogCommit(
+                                sha = obj.optString("sha").take(7),
+                                title = commit.optString("message").lineSequence().firstOrNull()?.trim().orEmpty(),
+                                author = authorObj?.optString("name").orEmpty(),
+                                date = dateText,
+                                url = obj.optString("html_url")
+                            )
+                        )
+                    }
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkGitHubUpdate(currentVersion: String): ReleaseUpdateInfo = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .get()
+            .build()
+        try {
+            activeClient().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext ReleaseUpdateInfo()
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                val tag = obj.optString("tag_name").trim()
+                val notes = obj.optString("body").trim()
+                val assets = obj.optJSONArray("assets") ?: JSONArray()
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val name = a.optString("name")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = a.optString("browser_download_url")
+                        break
+                    }
+                }
+                ReleaseUpdateInfo(
+                    latestVersion = tag,
+                    releaseNotes = notes,
+                    apkDownloadUrl = apkUrl,
+                    updateAvailable = isNewerVersion(tag, currentVersion)
+                )
+            }
+        } catch (_: Exception) {
+            ReleaseUpdateInfo()
+        }
+    }
+
+    private fun isNewerVersion(latest: String, current: String): Boolean {
+        fun parse(v: String): List<Int> {
+            val nums = v.trim().removePrefix("v").removePrefix("V")
+                .split(Regex("[^0-9]+")).filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
+            return List(3) { idx -> nums.getOrElse(idx) { 0 } }
+        }
+        val l = parse(latest)
+        val c = parse(current)
+        for (i in 0..2) {
+            if (l[i] > c[i]) return true
+            if (l[i] < c[i]) return false
+        }
+        return false
+    }
+}

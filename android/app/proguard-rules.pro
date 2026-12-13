@@ -1,0 +1,4 @@
+-keep class com.yuyudev.yuyudns.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**

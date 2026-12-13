@@ -1,0 +1,44 @@
+name: Build YuYuDNS Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-android.yml"
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Download usque ARM64 binary
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          curl -fL -o /tmp/usque_android.zip https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip
+          unzip -o /tmp/usque_android.zip -d /tmp/usque_extract
+          cp "$(find /tmp/usque_extract -type f -name usque | head -n 1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libusque.so
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build Android APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload YuYuDNS Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: YuYuDNS-Android-APK
+          path: android/app/build/outputs/apk/release/*.apk
