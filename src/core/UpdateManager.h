@@ -18,6 +18,7 @@ class UpdateManager : public QObject {
     Q_PROPERTY(QString releaseNotes READ releaseNotes NOTIFY releaseNotesChanged)
     Q_PROPERTY(QString downloadUrl READ downloadUrl NOTIFY downloadUrlChanged)
     Q_PROPERTY(bool downloading READ isDownloading NOTIFY downloadingChanged)
+    Q_PROPERTY(bool installing READ isInstalling NOTIFY installingChanged)
     Q_PROPERTY(int downloadProgress READ downloadProgress NOTIFY downloadProgressChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
 
@@ -37,6 +38,7 @@ public:
     QString releaseNotes() const { return m_releaseNotes; }
     QString downloadUrl() const { return m_downloadUrl; }
     bool isDownloading() const { return m_downloading; }
+    bool isInstalling() const { return m_installing; }
     int downloadProgress() const { return m_downloadProgress; }
     QString statusMessage() const { return m_statusMessage; }
 
@@ -56,6 +58,7 @@ signals:
     void releaseNotesChanged();
     void downloadUrlChanged();
     void downloadingChanged();
+    void installingChanged();
     void downloadProgressChanged();
     void statusMessageChanged();
     void updateCheckFinished(bool updateAvailable, const QString &version, bool silent);
@@ -85,10 +88,11 @@ private:
     bool m_checking = false;
     bool m_updateAvailable = false;
     bool m_downloading = false;
+    bool m_installing = false;
     int m_downloadProgress = 0;
     bool m_isSilentCheck = false;
 
-    QString m_currentVersion = "1.1.1";
+    QString m_currentVersion = "1.1.2";
     QString m_latestVersion;
     QString m_releaseNotes;
     QString m_downloadUrl;

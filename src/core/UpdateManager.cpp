@@ -46,7 +46,7 @@ void UpdateManager::checkForUpdates(bool silent) {
     emit statusMessageChanged();
 
     QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.1 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
@@ -183,7 +183,7 @@ void UpdateManager::startDownloadAndInstall() {
     emit statusMessageChanged();
 
     QNetworkRequest req((QUrl(m_downloadUrl)));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.1 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     m_downloadReply = m_netManager.get(req);
@@ -232,6 +232,11 @@ void UpdateManager::onDownloadFinished() {
     delete m_tempFile;
     m_tempFile = nullptr;
 
+    if (success) {
+        m_installing = true;
+        emit installingChanged();
+    }
+
     m_downloading = false;
     emit downloadingChanged();
 
@@ -239,7 +244,7 @@ void UpdateManager::onDownloadFinished() {
         m_downloadProgress = 100;
         emit downloadProgressChanged();
 
-        m_statusMessage = "Kurulum başlatılıyor ve uygulama yenileniyor...";
+        m_statusMessage = "Kurulum başlatılıyor ve uygulama yeniden başlatılıyor...";
         emit statusMessageChanged();
         emit updateDownloadFinished(true, m_tempFilePath);
 
@@ -255,10 +260,12 @@ void UpdateManager::onDownloadFinished() {
         };
 
         if (QProcess::startDetached(nativePath, args)) {
-            QTimer::singleShot(1200, []() {
+            QTimer::singleShot(700, []() {
                 QCoreApplication::quit();
             });
         } else {
+            m_installing = false;
+            emit installingChanged();
             m_statusMessage = "Kurulum dosyası başlatılamadı.";
             emit statusMessageChanged();
         }
@@ -353,7 +360,7 @@ void UpdateManager::fetchChangelog(bool forceRefresh) {
     emit changelogChanged();
 
     QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.1 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 

@@ -1698,7 +1698,7 @@ ApplicationWindow {
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
-                    if (!updateManager.downloading) window.showUpdateModal = false;
+                    if (!updateManager.downloading && !updateManager.installing) window.showUpdateModal = false;
                 }
             }
 
@@ -1777,19 +1777,20 @@ ApplicationWindow {
                     }
 
                     RowLayout {
+                        visible: !updateManager.installing
                         Layout.fillWidth: true
                         spacing: 10
 
                         GlassButton {
                             Layout.fillWidth: true
-                            visible: !updateManager.downloading
+                            visible: !updateManager.downloading && !updateManager.installing
                             text: I18n.t("updateLaterBtn")
                             onClicked: window.showUpdateModal = false
                         }
 
                         GlassButton {
                             Layout.fillWidth: true
-                            visible: updateManager.downloading
+                            visible: updateManager.downloading && !updateManager.installing
                             text: I18n.t("cancelBtn")
                             onClicked: {
                                 updateManager.cancelDownload();
@@ -1799,7 +1800,7 @@ ApplicationWindow {
 
                         GlassButton {
                             Layout.fillWidth: true
-                            visible: !updateManager.downloading
+                            visible: !updateManager.downloading && !updateManager.installing
                             accentFill: true
                             text: I18n.t("updateNowBtn")
                             onClicked: updateManager.startDownloadAndInstall()

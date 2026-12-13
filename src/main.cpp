@@ -219,7 +219,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("YuYuDNS");
     app.setOrganizationName("YuYuDev");
-    app.setApplicationVersion("1.1.1");
+    app.setApplicationVersion("1.1.2");
 
     QQuickStyle::setStyle("Basic");
 

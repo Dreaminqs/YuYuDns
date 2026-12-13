@@ -3,8 +3,8 @@
 IDI_ICON1 ICON "assets/app.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,1,1,0
- PRODUCTVERSION 1,1,1,0
+ FILEVERSION 1,1,2,0
+ PRODUCTVERSION 1,1,2,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x00040004L
@@ -17,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "YuYuDev"
             VALUE "FileDescription", "YuYuDNS Encrypted DNS & Network Utility"
-            VALUE "FileVersion", "1.1.1.0"
+            VALUE "FileVersion", "1.1.2.0"
             VALUE "InternalName", "YuYuDNS"
             VALUE "LegalCopyright", "Copyright (C) 2026 YuYuDev"
             VALUE "OriginalFilename", "YuYuDNS.exe"
             VALUE "ProductName", "YuYuDNS"
-            VALUE "ProductVersion", "1.1.1.0"
+            VALUE "ProductVersion", "1.1.2.0"
         END
     END
     BLOCK "VarFileInfo"
