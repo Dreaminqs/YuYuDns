@@ -322,5 +322,13 @@ int main(int argc, char *argv[]) {
         trayManager.setCustomIconSource(dnsEngine.customLogoUrl());
     });
 
-    return app.exec();
+    const int exitCode = app.exec();
+#ifdef _WIN32
+    app.removeNativeEventFilter(&snapFilter);
+    if (hMutex) {
+        CloseHandle(hMutex);
+        hMutex = nullptr;
+    }
+#endif
+    return exitCode;
 }

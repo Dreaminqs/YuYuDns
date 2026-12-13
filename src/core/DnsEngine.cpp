@@ -766,7 +766,7 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
     m_savedEndpointIp = endpointIp;
 
     const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-    QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
+    static const QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
     const QString dns1 = ipv4Re.match(prof.primaryIp.trimmed()).hasMatch() ? prof.primaryIp.trimmed() : "1.1.1.1";
     const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
 
@@ -987,10 +987,9 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
-    auto *timer = new QElapsedTimer();
-    timer->start();
+    QElapsedTimer timer;
+    timer.start();
     QNetworkReply *reply = nam->get(req);
-    reply->ignoreSslErrors();
 
     QTimer *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -1000,8 +999,7 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
     timeout->start(7000);
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt]() {
-        const qint64 elapsed = timer->elapsed();
-        delete timer;
+        const qint64 elapsed = timer.elapsed();
         const QString body = QString::fromUtf8(reply->readAll());
         const bool ok = reply->error() == QNetworkReply::NoError
                         && (body.contains("warp=on") || body.contains("warp=plus"));
@@ -1011,9 +1009,11 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
         if (session != m_sessionCounter || m_connected || !m_usqueProc) return;
 
         if (ok) {
-            const auto ipMatch = QRegularExpression("(?m)^ip=(.+)$").match(body);
+            static const QRegularExpression ipRe("(?m)^ip=(.+)$");
+            static const QRegularExpression coloRe("(?m)^colo=(.+)$");
+            const auto ipMatch = ipRe.match(body);
             if (ipMatch.hasMatch()) m_exitIp = ipMatch.captured(1).trimmed();
-            const auto coloMatch = QRegularExpression("(?m)^colo=(.+)$").match(body);
+            const auto coloMatch = coloRe.match(body);
             if (coloMatch.hasMatch()) {
                 m_coloCode = coloMatch.captured(1).trimmed().toUpper();
                 m_coloCity = mapColoToCity(m_coloCode, m_language);
@@ -1154,11 +1154,10 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
 
-    auto *timer = new QElapsedTimer();
-    timer->start();
+    QElapsedTimer timer;
+    timer.start();
 
     QNetworkReply *reply = nam->get(req);
-    reply->ignoreSslErrors();
 
     QTimer *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -1169,8 +1168,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
 
     connect(reply, &QNetworkReply::finished, this,
             [this, reply, nam, timer, session, attempt, usedHttp2]() {
-        const qint64 elapsed = timer->elapsed();
-        delete timer;
+        const qint64 elapsed = timer.elapsed();
 
         const QString body = QString::fromUtf8(reply->readAll());
         const bool ok = (reply->error() == QNetworkReply::NoError)
@@ -1181,10 +1179,12 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
         if (session != m_sessionCounter || m_connected) return;
 
         if (ok) {
-            const auto ipMatch = QRegularExpression("(?m)^ip=(.+)$").match(body);
+            static const QRegularExpression ipRe("(?m)^ip=(.+)$");
+            static const QRegularExpression coloRe("(?m)^colo=(.+)$");
+            const auto ipMatch = ipRe.match(body);
             if (ipMatch.hasMatch()) m_exitIp = ipMatch.captured(1).trimmed();
 
-            const auto coloMatch = QRegularExpression("(?m)^colo=(.+)$").match(body);
+            const auto coloMatch = coloRe.match(body);
             if (coloMatch.hasMatch()) {
                 m_coloCode = coloMatch.captured(1).trimmed().toUpper();
                 m_coloCity = mapColoToCity(m_coloCode, m_language);
@@ -1280,11 +1280,10 @@ void DnsEngine::refreshPing() {
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
-    auto *timer = new QElapsedTimer();
-    timer->start();
+    QElapsedTimer timer;
+    timer.start();
 
     QNetworkReply *reply = m_pingNam->get(req);
-    reply->ignoreSslErrors();
 
     QTimer *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -1294,8 +1293,7 @@ void DnsEngine::refreshPing() {
     timeout->start(6000);
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, timer]() {
-        const qint64 ms = timer->elapsed();
-        delete timer;
+        const qint64 ms = timer.elapsed();
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() == QNetworkReply::NoError && (code == 204 || code == 200)) {
             m_currentLatencyMs = qMax(1, static_cast<int>(ms));
@@ -1451,11 +1449,10 @@ void DnsEngine::runDnsBenchmark() {
         req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
-        auto *timer = new QElapsedTimer();
-        timer->start();
+        QElapsedTimer timer;
+        timer.start();
 
         QNetworkReply *reply = m_dohNam->post(req, wireQuery);
-        reply->ignoreSslErrors();
 
         QTimer *timeout = new QTimer(reply);
         timeout->setSingleShot(true);
@@ -1465,8 +1462,7 @@ void DnsEngine::runDnsBenchmark() {
         timeout->start(4500);
 
         connect(reply, &QNetworkReply::finished, this, [this, reply, timer, i]() {
-            const qint64 elapsed = timer->elapsed();
-            delete timer;
+            const qint64 elapsed = timer.elapsed();
 
             const QByteArray body = reply->readAll();
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -1529,7 +1525,7 @@ void DnsEngine::stopLocalDohServer() {
     }
 }
 
-static int skipDnsWireNameForTtl(const QByteArray &pkt, int offset) {
+static int skipDnsWireName(const QByteArray &pkt, int offset) {
     int pos = offset;
     int jumps = 0;
     while (pos < pkt.size() && jumps < 32) {
@@ -1550,7 +1546,7 @@ static qint64 extractClampedDnsTtlSec(const QByteArray &pkt) {
 
     int pos = 12;
     for (quint16 q = 0; q < qdCount; ++q) {
-        pos = skipDnsWireNameForTtl(pkt, pos);
+        pos = skipDnsWireName(pkt, pos);
         if (pos < 0 || pos + 4 > pkt.size()) return 90;
         pos += 4;
     }
@@ -1558,7 +1554,7 @@ static qint64 extractClampedDnsTtlSec(const QByteArray &pkt) {
     quint32 minTtl = 300;
     bool foundAny = false;
     for (quint16 a = 0; a < anCount; ++a) {
-        pos = skipDnsWireNameForTtl(pkt, pos);
+        pos = skipDnsWireName(pkt, pos);
         if (pos < 0 || pos + 10 > pkt.size()) break;
         const quint32 ttl = (static_cast<quint32>(static_cast<quint8>(pkt[pos + 4])) << 24)
                           | (static_cast<quint32>(static_cast<quint8>(pkt[pos + 5])) << 16)
@@ -1613,7 +1609,6 @@ void DnsEngine::handleLocalDnsPacket() {
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QNetworkReply *reply = m_dohNam->post(req, payload);
-        reply->ignoreSslErrors();
 
         QTimer *timeout = new QTimer(reply);
         timeout->setSingleShot(true);
@@ -1651,8 +1646,9 @@ void DnsEngine::handleLocalDnsPacket() {
 }
 
 QByteArray DnsEngine::buildDnsWireQuery(const QString &domain, quint16 txId) {
+    static const QRegularExpression schemeRe("^https?://");
     QString clean = domain.trimmed().toLower();
-    clean.remove(QRegularExpression("^https?://"));
+    clean.remove(schemeRe);
     clean = clean.section('/', 0, 0).section('?', 0, 0).section('#', 0, 0).section(':', 0, 0);
     while (clean.endsWith('.')) clean.chop(1);
     if (clean.isEmpty()) clean = "cloudflare.com";
@@ -1681,23 +1677,6 @@ QByteArray DnsEngine::buildDnsWireQuery(const QString &domain, quint16 txId) {
     pkt.append('\0');
     pkt.append(static_cast<char>(0x01));
     return pkt;
-}
-
-static int skipDnsWireName(const QByteArray &pkt, int offset) {
-    int pos = offset;
-    int jumps = 0;
-    while (pos < pkt.size() && jumps < 32) {
-        const quint8 len = static_cast<quint8>(pkt.at(pos));
-        if (len == 0) {
-            return pos + 1;
-        }
-        if ((len & 0xC0) == 0xC0) {
-            return (pos + 2 <= pkt.size()) ? (pos + 2) : -1;
-        }
-        pos += 1 + len;
-        ++jumps;
-    }
-    return -1;
 }
 
 QStringList DnsEngine::parseDnsWireARecords(const QByteArray &pkt) {
@@ -1755,11 +1734,10 @@ void DnsEngine::testDohDomain(const QString &domain) {
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.0");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
-    auto *timer = new QElapsedTimer();
-    timer->start();
+    QElapsedTimer timer;
+    timer.start();
 
     QNetworkReply *reply = m_dohNam->post(req, query);
-    reply->ignoreSslErrors();
 
     QTimer *timeout = new QTimer(reply);
     timeout->setSingleShot(true);
@@ -1769,8 +1747,7 @@ void DnsEngine::testDohDomain(const QString &domain) {
     timeout->start(5000);
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, timer, profName = prof.name]() {
-        const qint64 ms = timer->elapsed();
-        delete timer;
+        const qint64 ms = timer.elapsed();
         m_dohTestRunning = false;
 
         const QByteArray resp = reply->readAll();
@@ -1819,7 +1796,7 @@ void DnsEngine::applySystemAdapterDns() {
     const QString ip1 = prof.primaryIp.trimmed();
     const QString ip2 = prof.secondaryIp.trimmed();
 
-    QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
+    static const QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
     if (!ipv4Re.match(ip1).hasMatch()) {
         setSystemFeedback(trMsg("Geçersiz birincil IPv4 adresi!", "Invalid primary IPv4 address!"), false);
         return;

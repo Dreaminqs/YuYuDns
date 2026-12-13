@@ -56,7 +56,6 @@ void UpdateManager::checkForUpdates(bool silent) {
     }
 
     m_checkReply = m_netManager.get(req);
-    m_checkReply->ignoreSslErrors();
     connect(m_checkReply, &QNetworkReply::finished, this, &UpdateManager::onCheckReplyFinished);
 }
 
@@ -188,7 +187,6 @@ void UpdateManager::startDownloadAndInstall() {
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     m_downloadReply = m_netManager.get(req);
-    m_downloadReply->ignoreSslErrors();
     connect(m_downloadReply, &QNetworkReply::downloadProgress, this, &UpdateManager::onDownloadProgress);
     connect(m_downloadReply, &QNetworkReply::readyRead, this, &UpdateManager::onDownloadReadyRead);
     connect(m_downloadReply, &QNetworkReply::finished, this, &UpdateManager::onDownloadFinished);
@@ -365,7 +363,6 @@ void UpdateManager::fetchChangelog(bool forceRefresh) {
     }
 
     m_changelogReply = m_netManager.get(req);
-    m_changelogReply->ignoreSslErrors();
     connect(m_changelogReply, &QNetworkReply::finished, this, &UpdateManager::onChangelogReplyFinished);
 }
 
