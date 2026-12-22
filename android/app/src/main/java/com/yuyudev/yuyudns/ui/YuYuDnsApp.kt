@@ -139,7 +139,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
         }
     }
 
-    // Silent GitHub update check on startup
     LaunchedEffect(Unit) {
         val upd = YuYuDnsRepository.dohClient.checkGitHubUpdate(YuYuDnsRepository.CURRENT_VERSION)
         if (upd.latestVersion.isNotEmpty()) {
@@ -162,7 +161,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                 .fillMaxSize()
                 .background(BgDeep)
         ) {
-            // Subtle ambient desktop-matching glow blobs behind frosted glass cards
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -193,7 +191,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 1. Top App Bar
                 TopHeaderBar(
                     isEn = isEn,
                     hasUpdate = state.updateInfo.updateAvailable,
@@ -208,7 +205,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     }
                 )
 
-                // 1.5. Auto-Update Banner (shown when a newer GitHub Release is available)
                 if (state.updateInfo.updateAvailable) {
                     UpdateBannerCard(
                         state = state,
@@ -217,14 +213,12 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     )
                 }
 
-                // 2. Hero Shield Card (Dotted Ring + Power Orb + Connect Button + Telemetry)
                 ShieldHeroCard(
                     state = state,
                     isEn = isEn,
                     onToggle = onToggleShield
                 )
 
-                // 3. Connection Mode Segmented Card
                 ConnectionModeCard(
                     mode = state.connectionMode,
                     isEn = isEn,
@@ -237,7 +231,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     }
                 )
 
-                // 4. DNS Server & Live DoH Query Card
                 DnsControlCard(
                     state = state,
                     isEn = isEn,
@@ -277,7 +270,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
             }
         }
 
-        // Bottom Sheet 1: DNS Picker & Parallel Benchmark & Custom DoH
         if (showDnsSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showDnsSheet = false },
@@ -304,7 +296,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
             }
         }
 
-        // Bottom Sheet 2: Live GitHub Changelog & Update Check
         if (showChangelogSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showChangelogSheet = false },
@@ -475,7 +466,6 @@ private fun ShieldHeroCard(
                 .padding(vertical = 22.dp, horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 184dp Dotted Ring + 112dp Power Orb
             Box(
                 modifier = Modifier.size(184.dp),
                 contentAlignment = Alignment.Center
@@ -730,7 +720,6 @@ private fun DnsControlCard(
                 )
             }
 
-            // Active DNS selector box
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -781,7 +770,6 @@ private fun DnsControlCard(
                 }
             }
 
-            // Live DoH domain query row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

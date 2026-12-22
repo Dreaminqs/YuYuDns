@@ -82,7 +82,6 @@ ApplicationWindow {
         }
     }
 
-    // Reusable Glass Button matching .b and .b.a / .b.g in yuyudns-seffaf.html
     component GlassButton: Rectangle {
         id: gbtn
         property string text: ""
@@ -110,7 +109,6 @@ ApplicationWindow {
         border.width: ghost ? 0 : 1
         border.color: accentFill ? Theme.accent : Theme.btnBorder
 
-        // Subtle top highlight / bottom shadow edge
         Rectangle {
             visible: !gbtn.ghost && !gbtn.accentFill
             anchors.left: parent.left
@@ -146,7 +144,6 @@ ApplicationWindow {
         }
     }
 
-    // Reusable Pill Switch matching input[type=checkbox] (44x24) in yuyudns-seffaf.html
     component GlassSwitch: Rectangle {
         id: sw
         property bool checked: false
@@ -178,9 +175,6 @@ ApplicationWindow {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // Frosted Glass Root Container (960x680)
-    // ═══════════════════════════════════════════════════════════════════════
     Rectangle {
         id: glassFrame
         anchors.fill: parent
@@ -190,9 +184,6 @@ ApplicationWindow {
         border.width: trayManager.windowMaximized ? 0 : 1
         clip: true
 
-        // ───────────────────────────────────────────────────────────────────
-        // 1. Top Title Bar (48px - Native Aero Snap HTCAPTION handled in Win32)
-        // ───────────────────────────────────────────────────────────────────
         Rectangle {
             id: topBar
             anchors.top: parent.top
@@ -201,7 +192,6 @@ ApplicationWindow {
             height: 48
             color: Theme.barBg
 
-            // Left Brand Logo Badge (36x36 Frosted Avatar Pill) + Title
             Row {
                 anchors.left: parent.left
                 anchors.leftMargin: 14
@@ -251,14 +241,12 @@ ApplicationWindow {
                 }
             }
 
-            // Right Window Controls (48x48)
             Row {
                 id: winControlsRow
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
-                // Minimize
                 Rectangle {
                     width: 48
                     height: parent.height
@@ -277,7 +265,6 @@ ApplicationWindow {
                     }
                 }
 
-                // Maximize / Restore
                 Rectangle {
                     width: 48
                     height: parent.height
@@ -296,12 +283,10 @@ ApplicationWindow {
                             ctx.strokeStyle = "#e6e7eb";
                             ctx.lineWidth = 1.2;
                             if (isMax) {
-                                // Restore icon (overlapping windows)
                                 ctx.strokeRect(3.5, 1.5, 7.0, 7.0);
                                 ctx.clearRect(1.0, 3.5, 7.5, 7.5);
                                 ctx.strokeRect(1.5, 3.5, 7.0, 7.0);
                             } else {
-                                // Single maximize square
                                 ctx.strokeRect(1.5, 1.5, 9.0, 9.0);
                             }
                         }
@@ -315,7 +300,6 @@ ApplicationWindow {
                     }
                 }
 
-                // Close
                 Rectangle {
                     width: 48
                     height: parent.height
@@ -345,9 +329,6 @@ ApplicationWindow {
             }
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        // 2. Main Two-Column Content Area
-        // ───────────────────────────────────────────────────────────────────
         RowLayout {
             anchors.top: topBar.bottom
             anchors.bottom: footerBar.top
@@ -356,9 +337,6 @@ ApplicationWindow {
             anchors.margins: 28
             spacing: 36
 
-            // ═══════════════════════════════════════════════════════════════
-            // LEFT COLUMN: Shield Power Panel (300px)
-            // ═══════════════════════════════════════════════════════════════
             Rectangle {
                 Layout.preferredWidth: 300
                 Layout.fillHeight: true
@@ -373,7 +351,6 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     spacing: 6
 
-                    // 200x200 Dotted Ring + Inner Circle + 120x120 Glass Power Button
                     Item {
                         width: 200
                         height: 200
@@ -400,7 +377,6 @@ ApplicationWindow {
                                 ctx.reset();
                                 var cx = 100, cy = 100;
 
-                                // Outer dotted circle r=92 matching stroke-dasharray="1.5 7.2" stroke-width="4"
                                 var dotCount = 66;
                                 ctx.fillStyle = isOn
                                                 ? "rgba(76, 217, 138, 0.55)"
@@ -414,7 +390,6 @@ ApplicationWindow {
                                     ctx.fill();
                                 }
 
-                                // Inner translucent circle r=76
                                 ctx.beginPath();
                                 ctx.arc(cx, cy, 76, 0, Math.PI * 2);
                                 ctx.fillStyle = isOn ? "rgba(76, 217, 138, 0.07)" : "rgba(255, 255, 255, 0.05)";
@@ -425,7 +400,6 @@ ApplicationWindow {
                             }
                         }
 
-                        // 120x120 Center Circular Power Button
                         Rectangle {
                             id: orbBtn
                             x: 40
@@ -479,14 +453,12 @@ ApplicationWindow {
                                     ctx.lineWidth = 3.2;
                                     ctx.lineCap = "round";
 
-                                    // Top vertical stem: M12 3v8.5 (scaled 24->46)
                                     var s = 46.0 / 24.0;
                                     ctx.beginPath();
                                     ctx.moveTo(12 * s, 3.2 * s);
                                     ctx.lineTo(12 * s, 11.5 * s);
                                     ctx.stroke();
 
-                                    // Arc: a8 8 0 1 0 11.4 0
                                     ctx.beginPath();
                                     ctx.arc(12 * s, 12.6 * s, 7.8 * s, -Math.PI * 0.26, Math.PI * 1.26, false);
                                     ctx.stroke();
@@ -505,7 +477,6 @@ ApplicationWindow {
 
                     Item { width: 1; height: 6 }
 
-                    // Main Status Heading (26px Bold)
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: dnsEngine.connected
@@ -517,7 +488,6 @@ ApplicationWindow {
                         font.weight: Font.Bold
                     }
 
-                    // Status Subtitle (13px)
                     Text {
                         width: 252
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -533,7 +503,6 @@ ApplicationWindow {
 
                     Item { width: 1; height: 8 }
 
-                    // Primary Connect / Disconnect Button (220px)
                     GlassButton {
                         width: 220
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -546,7 +515,6 @@ ApplicationWindow {
 
                     Item { width: 1; height: 12 }
 
-                    // Bottom Exit IP & Latency Key-Value Rows (220px)
                     Column {
                         width: 220
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -595,15 +563,11 @@ ApplicationWindow {
                 }
             }
 
-            // ═══════════════════════════════════════════════════════════════
-            // RIGHT COLUMN: Controls & Settings
-            // ═══════════════════════════════════════════════════════════════
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 14
 
-                // ── Section 1: Bağlantı Modu (Segmented Control) ──
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 9
@@ -682,10 +646,8 @@ ApplicationWindow {
                     }
                 }
 
-                // Divider .hr
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
-                // ── Section 2: DNS Sunucusu & Canlı DoH Sorgusu ──
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 9
@@ -717,7 +679,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // 60px DNS Provider Selector Button
                     Rectangle {
                         Layout.fillWidth: true
                         height: 60
@@ -809,7 +770,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // DoH Query Input + Sorgula Button
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -823,7 +783,6 @@ ApplicationWindow {
                             border.width: 1
                             clip: true
 
-                            // 2px #4cc2ff bottom underline matching yuyudns-seffaf.html
                             Rectangle {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
@@ -878,10 +837,8 @@ ApplicationWindow {
                     }
                 }
 
-                // Divider .hr
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
-                // ── Section 3: Windows Ağ Kartı · Wi-Fi ──
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 9
@@ -926,10 +883,8 @@ ApplicationWindow {
                     }
                 }
 
-                // Divider .hr
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
-                // ── Section 4: Campus / Gov Direct Bypass Switch ──
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 16
@@ -962,9 +917,6 @@ ApplicationWindow {
             }
         }
 
-        // ───────────────────────────────────────────────────────────────────
-        // 3. Bottom Status Footer Bar (48px)
-        // ───────────────────────────────────────────────────────────────────
         Rectangle {
             id: footerBar
             anchors.bottom: parent.bottom
@@ -979,7 +931,6 @@ ApplicationWindow {
                 anchors.rightMargin: 16
                 spacing: 16
 
-                // Proxy & DoH Ports
                 Text {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignLeft
@@ -989,7 +940,6 @@ ApplicationWindow {
                     font.pixelSize: 12
                 }
 
-                // Right Changelog, Tools & Language Buttons
                 Item {
                     implicitWidth: changelogBtn.implicitWidth
                     implicitHeight: 34
@@ -1039,9 +989,6 @@ ApplicationWindow {
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // MODAL 1: DNS Server Picker & Benchmark Sheet
-        // ═══════════════════════════════════════════════════════════════════
         Rectangle {
             visible: window.showDnsModal
             anchors.fill: parent
@@ -1175,7 +1122,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // Custom DNS clean 2-row inputs (clipped so long URLs never overflow)
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -1271,9 +1217,6 @@ ApplicationWindow {
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // MODAL 2: Tools & Animated GIF Logo Customizer
-        // ═══════════════════════════════════════════════════════════════════
         Rectangle {
             visible: window.showToolsModal
             anchors.fill: parent
@@ -1321,7 +1264,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // Custom Animated GIF / PNG Logo Section
                     Text {
                         text: I18n.t("logoSection")
                         color: Theme.textSecondary
@@ -1396,7 +1338,6 @@ ApplicationWindow {
 
                     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
-                    // Network Repair Tools
                     Text {
                         text: I18n.t("netToolsSection")
                         color: Theme.textSecondary
@@ -1450,9 +1391,6 @@ ApplicationWindow {
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // MODAL 3: Live GitHub Changelog & Update Check Sheet
-        // ═══════════════════════════════════════════════════════════════════
         Rectangle {
             visible: window.showChangelogModal
             anchors.fill: parent
@@ -1534,7 +1472,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // Update status bar inside Changelog modal
                     Rectangle {
                         visible: updateManager.statusMessage !== ""
                         Layout.fillWidth: true
@@ -1577,7 +1514,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // Error or loading state
                     Text {
                         visible: updateManager.changelogError !== ""
                         Layout.fillWidth: true
@@ -1588,7 +1524,6 @@ ApplicationWindow {
                         wrapMode: Text.WordWrap
                     }
 
-                    // Scrollable commit list
                     ListView {
                         id: commitList
                         Layout.fillWidth: true
@@ -1686,9 +1621,6 @@ ApplicationWindow {
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // MODAL 4: Auto-Update Dialog (same workflow as YuYuInstaller)
-        // ═══════════════════════════════════════════════════════════════════
         Rectangle {
             visible: window.showUpdateModal
             anchors.fill: parent
@@ -1758,7 +1690,6 @@ ApplicationWindow {
                         font.pixelSize: 12
                     }
 
-                    // Download progress bar
                     Rectangle {
                         visible: updateManager.downloading || updateManager.downloadProgress > 0
                         Layout.fillWidth: true
@@ -1810,9 +1741,6 @@ ApplicationWindow {
             }
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // MODAL 5: Close Confirmation Dialog (when tunnel is active)
-        // ═══════════════════════════════════════════════════════════════════
         Rectangle {
             visible: window.showCloseModal
             anchors.fill: parent
