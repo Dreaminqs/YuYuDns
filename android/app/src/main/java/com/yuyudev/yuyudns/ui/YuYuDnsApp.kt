@@ -38,9 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -511,18 +508,17 @@ private fun ShieldHeroCard(
 
                 Box(
                     modifier = Modifier
-                        .size(112.dp)
+                        .size(116.dp)
                         .clip(CircleShape)
                         .background(Color(0x1CFFFFFF))
                         .border(1.5.dp, orbAccent.copy(alpha = 0.55f), CircleShape)
                         .clickable { onToggle() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = PowerIconVector,
-                        contentDescription = "Power",
-                        tint = orbAccent,
-                        modifier = Modifier.size(46.dp)
+                    Image(
+                        painter = painterResource(R.drawable.yuyu_mascot),
+                        contentDescription = "YuYuDNS Shield",
+                        modifier = Modifier.size(84.dp)
                     )
                 }
             }
@@ -1126,39 +1122,4 @@ private fun ChangelogSheetContent(
         }
         Spacer(modifier = Modifier.height(10.dp))
     }
-}
-
-private val PowerIconVector: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "PowerSettingsNew",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(12f, 3f)
-            curveTo(11.45f, 3f, 11f, 3.45f, 11f, 4f)
-            verticalLineTo(12f)
-            curveTo(11f, 12.55f, 11.45f, 13f, 12f, 13f)
-            curveTo(12.55f, 13f, 13f, 12.55f, 13f, 12f)
-            verticalLineTo(4f)
-            curveTo(13f, 3.45f, 12.55f, 3f, 12f, 3f)
-            close()
-            moveTo(17.14f, 5.86f)
-            curveTo(16.75f, 5.47f, 16.12f, 5.47f, 15.73f, 5.86f)
-            curveTo(15.34f, 6.25f, 15.34f, 6.88f, 15.73f, 7.27f)
-            curveTo(17.14f, 8.68f, 17.99f, 10.67f, 17.91f, 12.87f)
-            curveTo(17.78f, 16.19f, 15.05f, 18.88f, 11.73f, 18.99f)
-            curveTo(8.16f, 19.12f, 5.2f, 16.25f, 5.2f, 12.7f)
-            curveTo(5.2f, 10.64f, 6.08f, 8.77f, 7.49f, 7.45f)
-            curveTo(7.89f, 7.07f, 7.91f, 6.44f, 7.53f, 6.04f)
-            curveTo(7.15f, 5.64f, 6.52f, 5.62f, 6.12f, 6.0f)
-            curveTo(4.32f, 7.69f, 3.2f, 10.07f, 3.2f, 12.7f)
-            curveTo(3.2f, 17.36f, 7.09f, 21.13f, 11.8f, 20.99f)
-            curveTo(16.19f, 20.86f, 19.78f, 17.32f, 19.91f, 12.93f)
-            curveTo(20.0f, 10.22f, 18.93f, 7.65f, 17.14f, 5.86f)
-            close()
-        }
-    }.build()
 }
