@@ -431,6 +431,7 @@ void DnsEngine::loadSettings() {
     m_customDohUrl = s.value("Dns/customDoh", "https://cloudflare-dns.com/dns-query").toString();
 
     m_showLogoInOrb = s.value("General/showLogoInOrb", false).toBool();
+    m_darkTheme = s.value("General/darkTheme", true).toBool();
     if (s.value("General/glassRev", 1).toInt() < 5) {
         s.setValue("General/glassOpacity", 0.62);
         s.setValue("General/glassRev", 5);
@@ -467,6 +468,7 @@ void DnsEngine::saveSettings() {
     s.setValue("Dns/customDoh", m_customDohUrl);
     s.setValue("General/showLogoInOrb", m_showLogoInOrb);
     s.setValue("General/glassOpacity", m_glassOpacity);
+    s.setValue("General/darkTheme", m_darkTheme);
     s.sync();
 }
 
@@ -532,6 +534,13 @@ void DnsEngine::setMinimizeToTray(bool minimize) {
     m_minimizeToTray = minimize;
     saveSettings();
     emit minimizeToTrayChanged();
+}
+
+void DnsEngine::setDarkTheme(bool dark) {
+    if (m_darkTheme == dark) return;
+    m_darkTheme = dark;
+    saveSettings();
+    emit darkThemeChanged();
 }
 
 QString DnsEngine::selectedProfileName() const {

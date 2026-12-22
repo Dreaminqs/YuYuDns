@@ -5,10 +5,10 @@ import YuYuDNS
 
 ApplicationWindow {
     id: window
-    width: 960
-    height: 680
-    minimumWidth: 900
-    minimumHeight: 650
+    width: 980
+    height: 700
+    minimumWidth: 920
+    minimumHeight: 660
     visible: true
     title: "YuYuDNS"
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -24,6 +24,12 @@ ApplicationWindow {
                                             && window.visibility !== Window.Minimized
                                             && window.visibility !== Window.Hidden
 
+    Binding {
+        target: Theme
+        property: "darkMode"
+        value: dnsEngine.darkTheme
+    }
+
     function currentProfile() {
         var list = dnsEngine.dnsProfiles;
         var idx = dnsEngine.selectedProfileIndex;
@@ -31,11 +37,21 @@ ApplicationWindow {
             return list[idx];
         }
         return {
-            name: "Cloudflare",
+            id: "cloudflare",
+            name: "Cloudflare 1.1.1.1",
             primaryIp: "1.1.1.1",
             secondaryIp: "1.0.0.1",
             latencyMs: -1
         };
+    }
+
+    function profileInitial(id) {
+        if (id === "cloudflare") return "C";
+        if (id === "google") return "G";
+        if (id === "adguard") return "A";
+        if (id === "opendns") return "O";
+        if (id === "controld") return "D";
+        return "★";
     }
 
     function modeDescription() {
@@ -82,89 +98,203 @@ ApplicationWindow {
         }
     }
 
-    component GlassButton: Rectangle {
-        id: gbtn
-        property string text: ""
-        property bool accentFill: false
-        property bool ghost: false
-        property color textColorOverride: "transparent"
-        property int pixelSize: 14
-        signal clicked()
+    component StickerCard: Rectangle {
+        id: stkOuter
+        default property alias innerContent: stkInner.data
+        property int cardRadius: 22
+        property real tilt: 0
 
-        implicitHeight: 44
-        implicitWidth: btnLabel.implicitWidth + 36
-        radius: 8
-
-        color: {
-            if (accentFill) {
-                return gArea.pressed ? "#3ab3f0" : (gArea.containsMouse ? Theme.accentHover : Theme.accent);
-            }
-            if (ghost) {
-                return gArea.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent";
-            }
-            if (gArea.pressed) return Theme.btnActive;
-            return gArea.containsMouse ? Theme.btnHover : Theme.btnBg;
-        }
-
-        border.width: ghost ? 0 : 1
-        border.color: accentFill ? Theme.accent : Theme.btnBorder
+        radius: cardRadius + 4
+        color: Theme.cardHalo
+        border.width: 2
+        border.color: Theme.cardOuterBorder
+        rotation: tilt
 
         Rectangle {
-            visible: !gbtn.ghost && !gbtn.accentFill
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
-            height: 1
-            color: Qt.rgba(0, 0, 0, 0.18)
+            id: stkInner
+            anchors.fill: parent
+            anchors.margins: Theme.darkMode ? 4 : 5
+            radius: stkOuter.cardRadius
+            color: Theme.cardBg
+            border.width: 2
+            border.color: Theme.cardInnerBorder
         }
+    }
+
+    component StickerLogo: Rectangle {
+        id: sLogo
+        property int boxRadius: 14
+        property real tilt: 0
+        property bool allowCustom: true
+
+        radius: boxRadius + 3
+        color: Theme.logoBg
+        border.width: 2
+        border.color: Theme.logoOuterBorder
+        rotation: tilt
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 3
+            radius: sLogo.boxRadius
+            color: Theme.logoBg
+            border.width: 2
+            border.color: Theme.logoInnerBorder
+            clip: true
+
+            AnimatedImage {
+                anchors.fill: parent
+                anchors.margins: 3
+                visible: sLogo.allowCustom && dnsEngine.customLogoUrl !== ""
+                source: dnsEngine.customLogoUrl
+                playing: visible && window.activelyVisible
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
+
+            Image {
+                anchors.fill: parent
+                anchors.margins: 3
+                visible: !sLogo.allowCustom || dnsEngine.customLogoUrl === ""
+                source: "qrc:/qt/qml/YuYuDNS/assets/header_logo.png"
+                sourceSize: Qt.size(160, 160)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+            }
+        }
+    }
+
+    component KurumiButton: Rectangle {
+        id: kbtn
+        property string text: ""
+        property bool primaryPink: false
+        property bool darkPill: false
+        property bool ghost: false
+        property color textColorOverride: "transparent"
+        property int pixelSize: 13
+        signal clicked()
+
+        implicitHeight: 40
+        implicitWidth: kLabel.implicitWidth + 32
+        radius: 999
+
+        color: {
+            if (primaryPink) return kMa.pressed ? Theme.blush : Theme.sakura;
+            if (darkPill) return kMa.containsMouse ? Theme.pillHover : Theme.pillBg;
+            if (ghost) return kMa.containsMouse ? Theme.hoverTint : "transparent";
+            return kMa.containsMouse ? Theme.hoverTint : Theme.insetBg;
+        }
+        border.width: (ghost || darkPill) ? 0 : 2
+        border.color: primaryPink ? Theme.ink : Theme.ink
 
         Text {
-            id: btnLabel
+            id: kLabel
             anchors.centerIn: parent
-            text: gbtn.text
+            text: kbtn.text
             font.family: Theme.fontFamily
-            font.pixelSize: gbtn.pixelSize
-            font.weight: Font.DemiBold
+            font.pixelSize: kbtn.pixelSize
+            font.weight: Font.ExtraBold
             color: {
-                if (gbtn.textColorOverride.a > 0) return gbtn.textColorOverride;
-                if (gbtn.accentFill) return Theme.accentDarkText;
-                if (gbtn.ghost) return "#cfd1d8";
-                return gArea.pressed ? "#c9cbd2" : Theme.textPrimary;
+                if (kbtn.textColorOverride.a > 0) return kbtn.textColorOverride;
+                if (kbtn.primaryPink) return "#1B1A1F";
+                if (kbtn.darkPill) return Theme.pillFg;
+                return Theme.ink;
             }
         }
 
         MouseArea {
-            id: gArea
+            id: kMa
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: gbtn.clicked()
+            onClicked: kbtn.clicked()
         }
     }
 
-    component GlassSwitch: Rectangle {
+    component WavyLink: Item {
+        id: wLink
+        property string text: ""
+        property color textColor: Theme.ink
+        property int pixelSize: 13
+        signal clicked()
+
+        implicitWidth: wTxt.implicitWidth + 8
+        implicitHeight: wTxt.implicitHeight + 10
+
+        Text {
+            id: wTxt
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 2
+            text: wLink.text
+            color: wMa.containsMouse ? Theme.sakura : wLink.textColor
+            font.family: Theme.fontFamily
+            font.pixelSize: wLink.pixelSize
+            font.weight: Font.ExtraBold
+        }
+
+        Canvas {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: wTxt.bottom
+            anchors.topMargin: 1
+            width: wTxt.implicitWidth
+            height: 5
+            property color col: wMa.containsMouse ? Theme.sakura : wLink.textColor
+            onColChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d");
+                ctx.reset();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.6;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                var step = 6;
+                var mid = 2.5;
+                var amp = 1.4;
+                ctx.moveTo(0, mid);
+                var up = true;
+                for (var x = 0; x < width; x += step) {
+                    var nx = Math.min(x + step, width);
+                    var cx = (x + nx) / 2;
+                    ctx.quadraticCurveTo(cx, up ? mid - amp : mid + amp, nx, mid);
+                    up = !up;
+                }
+                ctx.stroke();
+            }
+        }
+
+        MouseArea {
+            id: wMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: wLink.clicked()
+        }
+    }
+
+    component KurumiSwitch: Rectangle {
         id: sw
         property bool checked: false
         signal toggled(bool newValue)
 
-        width: 44
-        height: 24
-        radius: 12
-        color: checked ? Theme.accent : "transparent"
-        border.width: 1
-        border.color: checked ? Theme.accent : Theme.textMuted
+        width: 48
+        height: 26
+        radius: 13
+        color: checked ? Theme.sakura : Theme.insetBg
+        border.width: 2
+        border.color: Theme.ink
 
-        Behavior on color { ColorAnimation { duration: 150 } }
+        Behavior on color { ColorAnimation { duration: 160 } }
 
         Rectangle {
-            width: 14
-            height: 14
-            radius: 7
+            width: 16
+            height: 16
+            radius: 8
             y: 5
-            x: sw.checked ? 25 : 5
-            color: sw.checked ? Theme.accentDarkText : "#cfd1d8"
+            x: sw.checked ? 26 : 6
+            color: sw.checked ? "#1B1A1F" : Theme.ink
             Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         }
 
@@ -176,68 +306,63 @@ ApplicationWindow {
     }
 
     Rectangle {
-        id: glassFrame
+        id: rootFrame
         anchors.fill: parent
-        radius: trayManager.windowMaximized ? 0 : 10
-        color: Qt.rgba(26/255, 28/255, 36/255, dnsEngine.glassOpacity)
-        border.color: Theme.windowBorder
+        radius: trayManager.windowMaximized ? 0 : 12
+        color: Theme.bg
+        border.color: Theme.cardOuterBorder
         border.width: trayManager.windowMaximized ? 0 : 1
         clip: true
+
+        Behavior on color { ColorAnimation { duration: 220 } }
 
         Rectangle {
             id: topBar
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 48
+            height: 50
             color: Theme.barBg
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Theme.divider
+            }
 
             Row {
                 anchors.left: parent.left
-                anchors.leftMargin: 14
+                anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 11
 
-                Rectangle {
+                StickerLogo {
                     width: 36
                     height: 36
-                    radius: 10
+                    boxRadius: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    color: Qt.rgba(1, 1, 1, 0.13)
-                    border.width: 1
-                    border.color: Qt.rgba(76/255, 194/255, 255/255, 0.34)
-                    clip: true
-
-                    AnimatedImage {
-                        id: headerGifLogo
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        visible: dnsEngine.customLogoUrl !== ""
-                        source: dnsEngine.customLogoUrl
-                        playing: visible && window.activelyVisible
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                    }
-
-                    Image {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        visible: dnsEngine.customLogoUrl === ""
-                        source: "qrc:/qt/qml/YuYuDNS/assets/header_logo.png"
-                        sourceSize: Qt.size(128, 128)
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                        mipmap: true
-                    }
                 }
 
-                Text {
-                    text: "YuYuDNS"
-                    color: "#eef0f6"
-                    font.pixelSize: 14
-                    font.weight: Font.DemiBold
-                    font.family: Theme.fontFamily
+                Row {
+                    spacing: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        text: "YuYuDNS"
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.ExtraBold
+                        font.family: Theme.fontFamily
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: "v" + updateManager.currentVersion
+                        color: Theme.muted
+                        font.pixelSize: 11
+                        font.family: Theme.monoFont
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
 
@@ -250,11 +375,11 @@ ApplicationWindow {
                 Rectangle {
                     width: 48
                     height: parent.height
-                    color: minMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    color: minMa.containsMouse ? Theme.hoverTint : "transparent"
                     Rectangle {
                         width: 11
-                        height: 1.4
-                        color: "#e6e7eb"
+                        height: 1.6
+                        color: Theme.ink
                         anchors.centerIn: parent
                     }
                     MouseArea {
@@ -268,7 +393,7 @@ ApplicationWindow {
                 Rectangle {
                     width: 48
                     height: parent.height
-                    color: maxMa.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    color: maxMa.containsMouse ? Theme.hoverTint : "transparent"
 
                     Canvas {
                         id: maxIconCanvas
@@ -276,12 +401,14 @@ ApplicationWindow {
                         height: 12
                         anchors.centerIn: parent
                         property bool isMax: trayManager.windowMaximized
+                        property color strokeCol: Theme.ink
                         onIsMaxChanged: requestPaint()
+                        onStrokeColChanged: requestPaint()
                         onPaint: {
                             var ctx = getContext("2d");
                             ctx.reset();
-                            ctx.strokeStyle = "#e6e7eb";
-                            ctx.lineWidth = 1.2;
+                            ctx.strokeStyle = strokeCol;
+                            ctx.lineWidth = 1.4;
                             if (isMax) {
                                 ctx.strokeRect(3.5, 1.5, 7.0, 7.0);
                                 ctx.clearRect(1.0, 3.5, 7.5, 7.5);
@@ -308,11 +435,13 @@ ApplicationWindow {
                         width: 10
                         height: 10
                         anchors.centerIn: parent
+                        property color strokeCol: closeMa.containsMouse ? "#FFFFFF" : Theme.ink
+                        onStrokeColChanged: requestPaint()
                         onPaint: {
                             var ctx = getContext("2d");
                             ctx.reset();
-                            ctx.strokeStyle = "#e6e7eb";
-                            ctx.lineWidth = 1.2;
+                            ctx.strokeStyle = strokeCol;
+                            ctx.lineWidth = 1.4;
                             ctx.beginPath();
                             ctx.moveTo(0, 0); ctx.lineTo(10, 10);
                             ctx.moveTo(10, 0); ctx.lineTo(0, 10);
@@ -334,265 +463,454 @@ ApplicationWindow {
             anchors.bottom: footerBar.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.margins: 28
-            spacing: 36
+            anchors.topMargin: 24
+            anchors.bottomMargin: 18
+            anchors.leftMargin: 26
+            anchors.rightMargin: 26
+            spacing: 26
 
-            Rectangle {
-                Layout.preferredWidth: 300
+            Item {
+                Layout.preferredWidth: 326
                 Layout.fillHeight: true
-                radius: 14
-                color: Theme.panelGlass
-                border.color: dnsEngine.connected
-                              ? Qt.rgba(76/255, 217/255, 138/255, 0.35)
-                              : Theme.panelBorder
-                border.width: 1
 
-                Column {
-                    anchors.centerIn: parent
-                    spacing: 6
+                StickerCard {
+                    id: heroCard
+                    anchors.fill: parent
+                    cardRadius: 26
 
-                    Item {
-                        width: 200
-                        height: 200
-                        anchors.horizontalCenter: parent.horizontalCenter
-
-                        Canvas {
-                            id: ringCanvas
-                            anchors.fill: parent
-                            property bool isOn: dnsEngine.connected
-                            property bool isWait: dnsEngine.connecting
-                            onIsOnChanged: requestPaint()
-                            onIsWaitChanged: requestPaint()
-
-                            RotationAnimator on rotation {
-                                running: dnsEngine.connecting && window.activelyVisible
-                                loops: Animation.Infinite
-                                from: 0
-                                to: 360
-                                duration: 9000
-                            }
-
-                            onPaint: {
-                                var ctx = getContext("2d");
-                                ctx.reset();
-                                var cx = 100, cy = 100;
-
-                                var dotCount = 66;
-                                ctx.fillStyle = isOn
-                                                ? "rgba(76, 217, 138, 0.55)"
-                                                : (isWait ? "rgba(76, 194, 255, 0.50)" : "rgba(255, 255, 255, 0.22)");
-                                for (var i = 0; i < dotCount; i++) {
-                                    var ang = (i / dotCount) * Math.PI * 2;
-                                    var dx = cx + Math.cos(ang) * 92;
-                                    var dy = cy + Math.sin(ang) * 92;
-                                    ctx.beginPath();
-                                    ctx.arc(dx, dy, 2.0, 0, Math.PI * 2);
-                                    ctx.fill();
-                                }
-
-                                ctx.beginPath();
-                                ctx.arc(cx, cy, 76, 0, Math.PI * 2);
-                                ctx.fillStyle = isOn ? "rgba(76, 217, 138, 0.07)" : "rgba(255, 255, 255, 0.05)";
-                                ctx.fill();
-                                ctx.lineWidth = 1;
-                                ctx.strokeStyle = isOn ? "rgba(76, 217, 138, 0.28)" : "rgba(255, 255, 255, 0.14)";
-                                ctx.stroke();
-                            }
+                    Canvas {
+                        x: 18
+                        y: 14
+                        width: 34
+                        height: 48
+                        property color col: Theme.ink
+                        onColChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.reset();
+                            var sx = width / 40.0;
+                            var sy = height / 56.0;
+                            ctx.strokeStyle = col;
+                            ctx.fillStyle = col;
+                            ctx.lineWidth = 4.2;
+                            ctx.lineCap = "round";
+                            ctx.beginPath();
+                            ctx.moveTo(8 * sx, 16 * sy);
+                            ctx.bezierCurveTo(8 * sx, 7 * sy, 15 * sx, 3 * sy, 21 * sx, 3 * sy);
+                            ctx.bezierCurveTo(28 * sx, 3 * sy, 33 * sx, 7 * sy, 33 * sx, 14 * sy);
+                            ctx.bezierCurveTo(33 * sx, 22 * sy, 23 * sx, 23 * sy, 22 * sx, 32 * sy);
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.arc(22 * sx, 46 * sy, 3.2, 0, Math.PI * 2);
+                            ctx.fill();
                         }
+                    }
 
-                        Rectangle {
-                            id: orbBtn
-                            x: 40
-                            y: 40
-                            width: 120
-                            height: 120
-                            radius: 60
-                            clip: true
-                            color: orbMouse.pressed
-                                   ? Qt.rgba(1, 1, 1, 0.07)
-                                   : (orbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.10))
-                            border.width: 1
-                            border.color: dnsEngine.connected
-                                          ? Qt.rgba(76/255, 217/255, 138/255, 0.50)
-                                          : Qt.rgba(1, 1, 1, 0.20)
+                    Text {
+                        x: 56
+                        y: 22
+                        rotation: -10
+                        text: dnsEngine.connected ? "ふふん♪" : (dnsEngine.connecting ? "…" : "もぐ…？")
+                        color: Theme.sfx
+                        font.family: Theme.handwrittenFont
+                        font.pixelSize: 16
+                    }
 
-                            AnimatedImage {
-                                anchors.centerIn: parent
-                                width: 82
-                                height: 82
-                                visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl !== ""
-                                source: dnsEngine.customLogoUrl
-                                playing: visible && window.activelyVisible
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                            }
+                    Column {
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: 10
+                        width: parent.width - 36
+                        spacing: 10
 
-                            Image {
-                                anchors.centerIn: parent
-                                width: 82
-                                height: 82
-                                visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl === ""
-                                source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                            }
+                        Item {
+                            width: 210
+                            height: 236
+                            anchors.horizontalCenter: parent.horizontalCenter
 
                             Canvas {
-                                width: 46
-                                height: 46
-                                anchors.centerIn: parent
-                                visible: !dnsEngine.showLogoInOrb
-                                property color strokeCol: dnsEngine.connected
-                                                          ? Theme.accentGreen
-                                                          : (dnsEngine.connecting ? Theme.accentAmber : Theme.accent)
-                                onStrokeColChanged: requestPaint()
+                                id: ringCanvas
+                                width: 204
+                                height: 204
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                property color ringCol: dnsEngine.connected ? Theme.ringOn : Theme.ringOff
+                                onRingColChanged: requestPaint()
+
+                                RotationAnimator on rotation {
+                                    running: dnsEngine.connecting && window.activelyVisible
+                                    loops: Animation.Infinite
+                                    from: 0
+                                    to: 360
+                                    duration: 7500
+                                }
+
                                 onPaint: {
                                     var ctx = getContext("2d");
                                     ctx.reset();
-                                    ctx.strokeStyle = strokeCol;
-                                    ctx.lineWidth = 3.2;
-                                    ctx.lineCap = "round";
-
-                                    var s = 46.0 / 24.0;
-                                    ctx.beginPath();
-                                    ctx.moveTo(12 * s, 3.2 * s);
-                                    ctx.lineTo(12 * s, 11.5 * s);
-                                    ctx.stroke();
-
-                                    ctx.beginPath();
-                                    ctx.arc(12 * s, 12.6 * s, 7.8 * s, -Math.PI * 0.26, Math.PI * 1.26, false);
-                                    ctx.stroke();
+                                    var cx = width / 2, cy = height / 2, r = 96;
+                                    var dotCount = 52;
+                                    ctx.fillStyle = ringCol;
+                                    for (var i = 0; i < dotCount; i++) {
+                                        var a = (i / dotCount) * Math.PI * 2;
+                                        ctx.beginPath();
+                                        ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.9, 0, Math.PI * 2);
+                                        ctx.fill();
+                                    }
                                 }
                             }
 
-                            MouseArea {
-                                id: orbMouse
+                            Canvas {
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: dnsEngine.toggleConnection()
+                                property color inkCol: Theme.ink
+                                property color tipBg: Theme.cordTipBg
+                                onInkColChanged: requestPaint()
+                                onTipBgChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    var sx = width / 210.0;
+                                    var sy = height / 250.0;
+                                    ctx.strokeStyle = inkCol;
+                                    ctx.lineWidth = 2.8;
+                                    ctx.lineCap = "round";
+
+                                    ctx.beginPath();
+                                    ctx.moveTo(84 * sx, 174 * sy);
+                                    ctx.bezierCurveTo(82 * sx, 192 * sy, 88 * sx, 204 * sy, 82 * sx, 220 * sy);
+                                    ctx.stroke();
+
+                                    ctx.beginPath();
+                                    ctx.moveTo(126 * sx, 174 * sy);
+                                    ctx.bezierCurveTo(128 * sx, 192 * sy, 122 * sx, 204 * sy, 128 * sx, 220 * sy);
+                                    ctx.stroke();
+
+                                    function drawTip(tx, ty) {
+                                        ctx.fillStyle = tipBg;
+                                        ctx.strokeStyle = inkCol;
+                                        ctx.lineWidth = 2.3;
+                                        ctx.beginPath();
+                                        ctx.roundedRect(tx * sx, ty * sy, 12 * sx, 18 * sy, 4, 4);
+                                        ctx.fill();
+                                        ctx.stroke();
+                                    }
+                                    drawTip(76, 220);
+                                    drawTip(122, 220);
+                                }
+                            }
+
+                            Rectangle {
+                                x: (parent.width - 154) / 2
+                                y: 24
+                                width: 154
+                                height: 154
+                                radius: 77
+                                color: Theme.ink
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    radius: 75
+                                    color: Theme.dialInnerBorder
+
+                                    Rectangle {
+                                        id: orbBtn
+                                        anchors.fill: parent
+                                        anchors.margins: 5
+                                        radius: 70
+                                        clip: true
+                                        color: dnsEngine.connected ? Theme.dialBgOn : Theme.dialBgOff
+                                        Behavior on color { ColorAnimation { duration: 220 } }
+
+                                        AnimatedImage {
+                                            anchors.centerIn: parent
+                                            width: 86
+                                            height: 86
+                                            visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl !== ""
+                                            source: dnsEngine.customLogoUrl
+                                            playing: visible && window.activelyVisible
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                        }
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 86
+                                            height: 86
+                                            visible: dnsEngine.showLogoInOrb && dnsEngine.customLogoUrl === ""
+                                            source: "qrc:/qt/qml/YuYuDNS/assets/logo.png"
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                        }
+
+                                        Canvas {
+                                            width: 56
+                                            height: 56
+                                            anchors.centerIn: parent
+                                            visible: !dnsEngine.showLogoInOrb
+                                            property color strokeCol: dnsEngine.connected ? Theme.dialIconOn : Theme.dialIconOff
+                                            onStrokeColChanged: requestPaint()
+                                            onPaint: {
+                                                var ctx = getContext("2d");
+                                                ctx.reset();
+                                                ctx.strokeStyle = strokeCol;
+                                                ctx.lineWidth = 4.6;
+                                                ctx.lineCap = "round";
+                                                var s = width / 24.0;
+                                                ctx.beginPath();
+                                                ctx.moveTo(12 * s, 3.2 * s);
+                                                ctx.lineTo(12 * s, 11.2 * s);
+                                                ctx.stroke();
+                                                ctx.beginPath();
+                                                ctx.arc(12 * s, 12.6 * s, 7.8 * s, -Math.PI * 0.27, Math.PI * 1.27, false);
+                                                ctx.stroke();
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: orbMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: dnsEngine.toggleConnection()
+                                        }
+                                    }
+                                }
+                            }
+
+                            Canvas {
+                                x: 0
+                                y: 112
+                                width: 44
+                                height: 16
+                                opacity: dnsEngine.connected ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 260 } }
+                                property color col: Theme.blush
+                                onColChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    ctx.strokeStyle = col;
+                                    ctx.lineWidth = 2.8;
+                                    ctx.lineCap = "round";
+                                    [4, 16, 28].forEach(function(xx) {
+                                        ctx.beginPath();
+                                        ctx.moveTo(xx, 13);
+                                        ctx.lineTo(xx + 6, 3);
+                                        ctx.stroke();
+                                    });
+                                }
+                            }
+
+                            Canvas {
+                                x: parent.width - 44
+                                y: 112
+                                width: 44
+                                height: 16
+                                opacity: dnsEngine.connected ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 260 } }
+                                property color col: Theme.blush
+                                onColChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    ctx.strokeStyle = col;
+                                    ctx.lineWidth = 2.8;
+                                    ctx.lineCap = "round";
+                                    [4, 16, 28].forEach(function(xx) {
+                                        ctx.beginPath();
+                                        ctx.moveTo(xx, 13);
+                                        ctx.lineTo(xx + 6, 3);
+                                        ctx.stroke();
+                                    });
+                                }
                             }
                         }
-                    }
 
-                    Item { width: 1; height: 6 }
-
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: dnsEngine.connected
-                              ? I18n.t("shieldOn")
-                              : (dnsEngine.connecting ? I18n.t("shieldConnecting") : I18n.t("shieldOff"))
-                        color: dnsEngine.connected ? Theme.accentGreenText : Theme.textPrimary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 26
-                        font.weight: Font.Bold
-                    }
-
-                    Text {
-                        width: 252
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                        text: dnsEngine.connected
-                              ? (dnsEngine.uptimeString + (dnsEngine.coloCity !== "" ? (" · " + dnsEngine.coloCity) : ""))
-                              : (dnsEngine.connecting ? dnsEngine.statusText : I18n.t("readySubtitle"))
-                        color: Theme.textSecondary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 13
-                    }
-
-                    Item { width: 1; height: 8 }
-
-                    GlassButton {
-                        width: 220
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        accentFill: !dnsEngine.connected && !dnsEngine.connecting
-                        text: (dnsEngine.connected || dnsEngine.connecting)
-                              ? I18n.t("disconnectBtn")
-                              : I18n.t("connectBtn")
-                        onClicked: dnsEngine.toggleConnection()
-                    }
-
-                    Item { width: 1; height: 12 }
-
-                    Column {
-                        width: 220
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 8
-
-                        RowLayout {
+                        Column {
                             width: parent.width
+                            spacing: 2
+
                             Text {
-                                text: I18n.t("exitIp")
-                                color: Theme.textSecondary
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: dnsEngine.connected
+                                      ? I18n.t("shieldOn")
+                                      : (dnsEngine.connecting ? I18n.t("shieldConnecting") : I18n.t("shieldOff"))
+                                color: Theme.ink
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 27
+                                font.weight: Font.ExtraBold
+                            }
+
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: dnsEngine.connected
+                                      ? (dnsEngine.uptimeString + (dnsEngine.coloCity !== "" ? (" · " + dnsEngine.coloCity) : ""))
+                                      : (dnsEngine.connecting ? dnsEngine.statusText : I18n.t("readySubtitle"))
+                                color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 13
                             }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: (dnsEngine.connected && dnsEngine.exitIp !== "") ? dnsEngine.exitIp : "—"
-                                color: Theme.textSecondary
-                                font.family: Theme.monoFont
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 50
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 46
+                                radius: 23
+                                color: (dnsEngine.connected || dnsEngine.connecting) ? Theme.btnOnShade : Theme.btnOffShade
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                y: mainToggleMa.pressed ? 3 : 0
+                                height: 46
+                                radius: 23
+                                color: (dnsEngine.connected || dnsEngine.connecting) ? Theme.btnOnBg : Theme.btnOffBg
+                                border.width: 2
+                                border.color: (dnsEngine.connected || dnsEngine.connecting) ? Theme.btnOnBorder : Theme.btnOffBorder
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: (dnsEngine.connected || dnsEngine.connecting)
+                                          ? I18n.t("disconnectBtn")
+                                          : I18n.t("connectBtn")
+                                    color: (dnsEngine.connected || dnsEngine.connecting) ? Theme.btnOnFg : Theme.btnOffFg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 16
+                                    font.weight: Font.ExtraBold
+                                }
+
+                                MouseArea {
+                                    id: mainToggleMa
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: dnsEngine.toggleConnection()
+                                }
                             }
                         }
 
                         RowLayout {
                             width: parent.width
-                            Text {
-                                text: I18n.t("latency")
-                                color: Theme.textSecondary
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 56
+                                radius: 16
+                                color: Theme.insetBg
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.margins: 12
+                                    spacing: 2
+                                    Text {
+                                        text: I18n.t("exitIp")
+                                        color: Theme.muted
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: (dnsEngine.connected && dnsEngine.exitIp !== "") ? dnsEngine.exitIp : "—"
+                                        color: Theme.ink
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 13
+                                    }
+                                }
                             }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: (dnsEngine.connected && dnsEngine.currentLatencyMs > 0)
-                                      ? (dnsEngine.currentLatencyMs + " ms")
-                                      : "— ms"
-                                color: (dnsEngine.connected && dnsEngine.currentLatencyMs > 0)
-                                       ? Theme.accentGreenText
-                                       : Theme.textSecondary
-                                font.family: Theme.monoFont
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 56
+                                radius: 16
+                                color: Theme.insetBg
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.margins: 12
+                                    spacing: 2
+                                    Text {
+                                        text: I18n.t("latency")
+                                        color: Theme.muted
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        text: (dnsEngine.connected && dnsEngine.currentLatencyMs > 0)
+                                              ? (dnsEngine.currentLatencyMs + " ms")
+                                              : "— ms"
+                                        color: Theme.ink
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 13
+                                    }
+                                }
                             }
                         }
                     }
+                }
+
+                StickerLogo {
+                    width: 80
+                    height: 80
+                    boxRadius: 20
+                    tilt: 7
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.topMargin: -14
+                    anchors.rightMargin: -8
                 }
             }
 
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 14
+                spacing: 16
 
-                ColumnLayout {
+                StickerCard {
                     Layout.fillWidth: true
-                    spacing: 9
+                    implicitHeight: modeCol.implicitHeight + 36
+                    cardRadius: 20
+                    tilt: -0.35
 
-                    Text {
-                        text: I18n.t("connModeHeader")
-                        color: Theme.textSecondary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.6
-                    }
+                    ColumnLayout {
+                        id: modeCol
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 52
-                        radius: 10
-                        color: Qt.rgba(0, 0, 0, 0.30)
-                        border.color: Qt.rgba(1, 1, 1, 0.10)
-                        border.width: 1
+                        Row {
+                            spacing: 8
+                            Text {
+                                text: I18n.t("connModeHeader")
+                                color: Theme.ink
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 15
+                                font.weight: Font.ExtraBold
+                            }
+                            Text {
+                                text: "どれにする？"
+                                color: Theme.sfx
+                                font.family: Theme.handwrittenFont
+                                font.pixelSize: 13
+                                anchors.baseline: parent.children[0].baseline
+                            }
+                        }
 
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            spacing: 4
+                            Layout.fillWidth: true
+                            spacing: 8
 
                             Repeater {
                                 model: [
@@ -605,22 +923,22 @@ ApplicationWindow {
                                 delegate: Rectangle {
                                     id: segPill
                                     Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    radius: 7
+                                    height: 44
+                                    radius: 14
                                     readonly property bool active: dnsEngine.connectionMode === modelData.modeVal
                                     color: active
-                                           ? Qt.rgba(1, 1, 1, 0.17)
-                                           : (segMa.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : "transparent")
-                                    border.width: active ? 1 : 0
-                                    border.color: Qt.rgba(1, 1, 1, 0.22)
+                                           ? Theme.modeActiveBg
+                                           : (segMa.containsMouse ? Theme.hoverTint : Theme.modeIdleBg)
+                                    border.width: 2
+                                    border.color: Theme.ink
 
                                     Text {
                                         anchors.centerIn: parent
                                         text: I18n.t(modelData.labelKey)
-                                        color: segPill.active ? "#ffffff" : (segMa.containsMouse ? "#e6e7eb" : Theme.textSecondary)
+                                        color: segPill.active ? Theme.modeActiveFg : Theme.modeIdleFg
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
+                                        font.pixelSize: 12.5
+                                        font.weight: Font.ExtraBold
                                     }
 
                                     MouseArea {
@@ -633,285 +951,303 @@ ApplicationWindow {
                                 }
                             }
                         }
-                    }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: window.modeDescription()
-                        color: Theme.textSecondary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 13
-                        lineHeight: 1.35
-                        wrapMode: Text.WordWrap
+                        Text {
+                            Layout.fillWidth: true
+                            text: window.modeDescription()
+                            color: Theme.descText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12.5
+                            lineHeight: 1.4
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
 
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
-
-                ColumnLayout {
+                StickerCard {
                     Layout.fillWidth: true
-                    spacing: 9
+                    implicitHeight: dnsCol.implicitHeight + 36
+                    cardRadius: 20
+                    tilt: 0.35
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            text: I18n.t("dnsHeader")
-                            color: Theme.textSecondary
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 0.6
-                        }
-                        Item { Layout.fillWidth: true }
+                    ColumnLayout {
+                        id: dnsCol
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
 
-                        GlassButton {
-                            ghost: true
-                            implicitHeight: 32
-                            pixelSize: 13
-                            textColorOverride: Theme.accent
-                            text: dnsEngine.benchmarking ? I18n.t("benchmarking") : I18n.t("benchmarkAll")
-                            onClicked: {
-                                if (!dnsEngine.benchmarking) {
-                                    dnsEngine.runDnsBenchmark();
-                                    window.showDnsModal = true;
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: I18n.t("dnsHeader")
+                                color: Theme.ink
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 15
+                                font.weight: Font.ExtraBold
+                            }
+                            Item { Layout.fillWidth: true }
+                            WavyLink {
+                                textColor: Theme.sfx
+                                text: dnsEngine.benchmarking ? I18n.t("benchmarking") : I18n.t("benchmarkAll")
+                                onClicked: {
+                                    if (!dnsEngine.benchmarking) {
+                                        dnsEngine.runDnsBenchmark();
+                                        window.showDnsModal = true;
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 60
-                        radius: 8
-                        color: dnsSelMa.pressed
-                               ? Theme.btnActive
-                               : (dnsSelMa.containsMouse ? Theme.btnHover : Theme.btnBg)
-                        border.color: Theme.btnBorder
-                        border.width: 1
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 58
+                            radius: 16
+                            color: dnsSelMa.containsMouse ? Theme.hoverTint : Theme.insetBg
+                            border.color: Theme.ink
+                            border.width: 2
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 16
-                            anchors.rightMargin: 16
-                            spacing: 14
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 14
+                                spacing: 12
 
-                            Column {
-                                Layout.fillWidth: true
-                                spacing: 3
-
-                                Row {
-                                    spacing: 8
+                                Rectangle {
+                                    width: 36
+                                    height: 36
+                                    radius: 18
+                                    color: Theme.cocoa
                                     Text {
-                                        text: window.currentProfile().name
-                                        color: Theme.textPrimary
+                                        anchors.centerIn: parent
+                                        text: window.profileInitial(window.currentProfile().id)
+                                        color: "#FFFFFF"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
+                                        font.pixelSize: 14
+                                        font.weight: Font.ExtraBold
                                     }
-                                    Rectangle {
-                                        visible: window.currentProfile().latencyMs > 0
-                                        height: 18
-                                        width: latTxt.implicitWidth + 12
-                                        radius: 9
-                                        color: Qt.rgba(76/255, 217/255, 138/255, 0.16)
-                                        anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Column {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Row {
+                                        spacing: 8
                                         Text {
-                                            id: latTxt
-                                            anchors.centerIn: parent
-                                            text: window.currentProfile().latencyMs + " ms"
-                                            color: Theme.accentGreenText
-                                            font.family: Theme.monoFont
-                                            font.pixelSize: 11
+                                            text: window.currentProfile().name
+                                            color: Theme.ink
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 14.5
+                                            font.weight: Font.ExtraBold
                                         }
+                                        Rectangle {
+                                            visible: window.currentProfile().latencyMs > 0
+                                            height: 18
+                                            width: latTxt.implicitWidth + 12
+                                            radius: 9
+                                            color: Theme.sakura
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            Text {
+                                                id: latTxt
+                                                anchors.centerIn: parent
+                                                text: window.currentProfile().latencyMs + " ms"
+                                                color: "#1B1A1F"
+                                                font.family: Theme.monoFont
+                                                font.pixelSize: 10.5
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: window.currentProfile().primaryIp + " · " + window.currentProfile().secondaryIp + " · DoH"
+                                        color: Theme.muted
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 11.5
                                     }
                                 }
 
                                 Text {
-                                    text: window.currentProfile().primaryIp + " · " + window.currentProfile().secondaryIp + " · DoH"
-                                    color: Theme.textSecondary
+                                    text: I18n.t("changeBtn")
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                }
+
+                                Canvas {
+                                    width: 16
+                                    height: 16
+                                    property color col: Theme.ink
+                                    onColChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d");
+                                        ctx.reset();
+                                        ctx.strokeStyle = col;
+                                        ctx.lineWidth = 2.4;
+                                        ctx.lineCap = "round";
+                                        ctx.lineJoin = "round";
+                                        ctx.beginPath();
+                                        ctx.moveTo(3, 6);
+                                        ctx.lineTo(8, 11);
+                                        ctx.lineTo(13, 6);
+                                        ctx.stroke();
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: dnsSelMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: window.showDnsModal = true
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 42
+                                radius: 21
+                                color: Theme.inputBg
+                                border.color: Theme.ink
+                                border.width: 2
+                                clip: true
+
+                                Text {
+                                    visible: dohInput.text.length === 0
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: I18n.t("domainPlaceholder")
+                                    color: Theme.muted
                                     font.family: Theme.monoFont
+                                    font.pixelSize: 12.5
+                                    elide: Text.ElideRight
+                                }
+
+                                TextInput {
+                                    id: dohInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: ""
+                                    color: Theme.ink
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12.5
+                                    selectByMouse: true
+                                    onAccepted: dnsEngine.testDohDomain(dohInput.text)
+                                }
+                            }
+
+                            KurumiButton {
+                                darkPill: true
+                                implicitHeight: 42
+                                text: I18n.t("queryBtn")
+                                onClicked: dnsEngine.testDohDomain(dohInput.text)
+                            }
+                        }
+
+                        Text {
+                            visible: dnsEngine.dohTestResult !== ""
+                            Layout.fillWidth: true
+                            text: dnsEngine.dohTestResult
+                            color: dnsEngine.dohTestLatencyMs > 0 ? Theme.sfx : Theme.blush
+                            font.family: Theme.monoFont
+                            font.pixelSize: 11.5
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                StickerCard {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    cardRadius: 20
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: I18n.t("adapterHeaderPrefix") + (dnsEngine.activeAdapterName !== "" ? dnsEngine.activeAdapterName.toUpperCase() : "WI-FI")
+                                color: Theme.ink
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.ExtraBold
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: dnsEngine.systemActionMessage !== ""
+                                      ? dnsEngine.systemActionMessage
+                                      : (I18n.t("currentDnsPrefix") + window.formattedAdapterDns())
+                                color: dnsEngine.systemActionMessage !== ""
+                                       ? (dnsEngine.systemActionSuccess ? Theme.sfx : Theme.blush)
+                                       : Theme.muted
+                                font.family: Theme.monoFont
+                                font.pixelSize: 11.5
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 320
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            KurumiButton {
+                                Layout.fillWidth: true
+                                implicitHeight: 38
+                                text: I18n.t("applyDnsBtn")
+                                onClicked: dnsEngine.applySystemAdapterDns()
+                            }
+
+                            KurumiButton {
+                                Layout.fillWidth: true
+                                implicitHeight: 38
+                                text: I18n.t("resetDhcpBtn")
+                                onClicked: dnsEngine.resetSystemAdapterDns()
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 14
+
+                            Column {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Text {
+                                    text: I18n.t("campusTitle")
+                                    color: Theme.ink
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 13.5
+                                    font.weight: Font.ExtraBold
+                                }
+
+                                Text {
+                                    text: I18n.t("campusDesc")
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
                                     font.pixelSize: 12
                                 }
                             }
 
-                            Text {
-                                text: I18n.t("changeBtn")
-                                color: Theme.textSecondary
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
-                            }
-
-                            Canvas {
-                                width: 14
-                                height: 14
-                                onPaint: {
-                                    var ctx = getContext("2d");
-                                    ctx.reset();
-                                    ctx.strokeStyle = "#cbced8";
-                                    ctx.lineWidth = 2.2;
-                                    ctx.lineCap = "round";
-                                    ctx.lineJoin = "round";
-                                    ctx.beginPath();
-                                    ctx.moveTo(3, 5);
-                                    ctx.lineTo(7, 9);
-                                    ctx.lineTo(11, 5);
-                                    ctx.stroke();
-                                }
+                            KurumiSwitch {
+                                checked: dnsEngine.bypassCampusDomains
+                                onToggled: function(v) { dnsEngine.bypassCampusDomains = v; }
                             }
                         }
-
-                        MouseArea {
-                            id: dnsSelMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: window.showDnsModal = true
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 44
-                            radius: 8
-                            color: Qt.rgba(0, 0, 0, 0.30)
-                            border.color: Qt.rgba(1, 1, 1, 0.16)
-                            border.width: 1
-                            clip: true
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 2
-                                color: Theme.accent
-                            }
-
-                            Text {
-                                visible: dohInput.text.length === 0
-                                anchors.fill: parent
-                                anchors.leftMargin: 14
-                                anchors.rightMargin: 14
-                                verticalAlignment: Text.AlignVCenter
-                                text: I18n.t("domainPlaceholder")
-                                color: Theme.textMuted
-                                font.family: Theme.monoFont
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                            }
-
-                            TextInput {
-                                id: dohInput
-                                anchors.fill: parent
-                                anchors.leftMargin: 14
-                                anchors.rightMargin: 14
-                                verticalAlignment: TextInput.AlignVCenter
-                                text: ""
-                                color: Theme.textPrimary
-                                font.family: Theme.monoFont
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
-                                selectByMouse: true
-                                onAccepted: dnsEngine.testDohDomain(dohInput.text)
-                            }
-                        }
-
-                        GlassButton {
-                            text: I18n.t("queryBtn")
-                            onClicked: dnsEngine.testDohDomain(dohInput.text)
-                        }
-                    }
-
-                    Text {
-                        visible: dnsEngine.dohTestResult !== ""
-                        Layout.fillWidth: true
-                        text: dnsEngine.dohTestResult
-                        color: dnsEngine.dohTestLatencyMs > 0 ? Theme.accentGreenText : Theme.textSecondary
-                        font.family: Theme.monoFont
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
-                    }
-                }
-
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 9
-
-                    Text {
-                        text: I18n.t("adapterHeaderPrefix") + (dnsEngine.activeAdapterName !== "" ? dnsEngine.activeAdapterName.toUpperCase() : "WI-FI")
-                        color: Theme.textSecondary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.6
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: dnsEngine.systemActionMessage !== ""
-                              ? dnsEngine.systemActionMessage
-                              : (I18n.t("currentDnsPrefix") + window.formattedAdapterDns())
-                        color: dnsEngine.systemActionMessage !== ""
-                               ? (dnsEngine.systemActionSuccess ? Theme.accentGreenText : Theme.accentAmber)
-                               : Theme.textSecondary
-                        font.family: Theme.monoFont
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        GlassButton {
-                            Layout.fillWidth: true
-                            text: I18n.t("applyDnsBtn")
-                            onClicked: dnsEngine.applySystemAdapterDns()
-                        }
-
-                        GlassButton {
-                            Layout.fillWidth: true
-                            text: I18n.t("resetDhcpBtn")
-                            onClicked: dnsEngine.resetSystemAdapterDns()
-                        }
-                    }
-                }
-
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 16
-
-                    Column {
-                        Layout.fillWidth: true
-                        spacing: 2
-
-                        Text {
-                            text: I18n.t("campusTitle")
-                            color: Theme.textPrimary
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                        }
-
-                        Text {
-                            text: I18n.t("campusDesc")
-                            color: Theme.textSecondary
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 13
-                        }
-                    }
-
-                    GlassSwitch {
-                        checked: dnsEngine.bypassCampusDomains
-                        onToggled: function(v) { dnsEngine.bypassCampusDomains = v; }
                     }
                 }
             }
@@ -922,34 +1258,50 @@ ApplicationWindow {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 48
+            height: 50
             color: Theme.barBg
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: Theme.divider
+            }
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 20
                 anchors.rightMargin: 16
-                spacing: 16
+                spacing: 12
 
-                Text {
+                Row {
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
-                    text: "Proxy " + dnsEngine.localProxyEndpoint + " · DoH " + dnsEngine.localDohEndpoint
-                    color: Theme.textSecondary
-                    font.family: Theme.monoFont
-                    font.pixelSize: 12
+                    spacing: 12
+                    Text {
+                        text: "もぐもぐ"
+                        color: Theme.sfx
+                        font.family: Theme.handwrittenFont
+                        font.pixelSize: 13.5
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: "Proxy " + dnsEngine.localProxyEndpoint + " · DoH " + dnsEngine.localDohEndpoint
+                        color: Theme.muted
+                        font.family: Theme.monoFont
+                        font.pixelSize: 11.5
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
 
                 Item {
-                    implicitWidth: changelogBtn.implicitWidth
+                    implicitWidth: changelogLink.implicitWidth + 8
                     implicitHeight: 34
 
-                    GlassButton {
-                        id: changelogBtn
-                        ghost: true
-                        implicitHeight: 34
-                        implicitWidth: 92
-                        pixelSize: 12
+                    WavyLink {
+                        id: changelogLink
+                        anchors.centerIn: parent
+                        pixelSize: 12.5
                         text: I18n.t("changelogBtn")
                         onClicked: {
                             window.showChangelogModal = true;
@@ -959,32 +1311,101 @@ ApplicationWindow {
 
                     Rectangle {
                         visible: updateManager.updateAvailable
-                        width: 7
-                        height: 7
+                        width: 8
+                        height: 8
                         radius: 4
-                        color: Theme.accent
+                        color: Theme.blush
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.topMargin: 5
-                        anchors.rightMargin: 6
+                        anchors.topMargin: 4
+                        anchors.rightMargin: 2
                     }
                 }
 
-                GlassButton {
+                KurumiButton {
                     ghost: true
-                    implicitHeight: 36
-                    pixelSize: 13
+                    implicitHeight: 34
+                    pixelSize: 12.5
                     text: I18n.t("toolsBtn")
                     onClicked: window.showToolsModal = true
                 }
 
-                GlassButton {
-                    ghost: true
-                    implicitHeight: 36
-                    implicitWidth: 46
-                    pixelSize: 13
-                    text: dnsEngine.language.toUpperCase()
-                    onClicked: dnsEngine.language = (dnsEngine.language === "tr" ? "en" : "tr")
+                Rectangle {
+                    width: 34
+                    height: 34
+                    radius: 17
+                    color: themeMa.containsMouse ? Theme.hoverTint : Theme.cardBg
+                    border.width: 2
+                    border.color: Theme.ink
+
+                    Canvas {
+                        width: 16
+                        height: 16
+                        anchors.centerIn: parent
+                        property bool isDark: Theme.darkMode
+                        property color col: isDark ? Theme.sakura : Theme.ink
+                        onIsDarkChanged: requestPaint()
+                        onColChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.reset();
+                            ctx.strokeStyle = col;
+                            ctx.lineWidth = 1.8;
+                            ctx.lineCap = "round";
+                            ctx.lineJoin = "round";
+                            var cx = 8, cy = 8;
+                            if (isDark) {
+                                ctx.beginPath();
+                                ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+                                ctx.stroke();
+                                for (var i = 0; i < 8; i++) {
+                                    var a = i * (Math.PI / 4);
+                                    ctx.beginPath();
+                                    ctx.moveTo(cx + Math.cos(a) * 5.6, cy + Math.sin(a) * 5.6);
+                                    ctx.lineTo(cx + Math.cos(a) * 7.2, cy + Math.sin(a) * 7.2);
+                                    ctx.stroke();
+                                }
+                            } else {
+                                ctx.beginPath();
+                                ctx.moveTo(11.6, 10.8);
+                                ctx.bezierCurveTo(6.8, 11.4, 4.0, 7.0, 6.8, 2.8);
+                                ctx.bezierCurveTo(2.4, 4.4, 2.0, 11.4, 6.8, 13.6);
+                                ctx.bezierCurveTo(9.6, 14.8, 12.4, 13.2, 13.4, 10.8);
+                                ctx.closePath();
+                                ctx.stroke();
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: themeMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: dnsEngine.darkTheme = !dnsEngine.darkTheme
+                    }
+                }
+
+                Rectangle {
+                    width: 34
+                    height: 34
+                    radius: 17
+                    color: langMa.containsMouse ? Theme.pillHover : Theme.pillBg
+                    Text {
+                        anchors.centerIn: parent
+                        text: dnsEngine.language.toUpperCase()
+                        color: Theme.pillFg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.ExtraBold
+                    }
+                    MouseArea {
+                        id: langMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: dnsEngine.language = (dnsEngine.language === "tr" ? "en" : "tr")
+                    }
                 }
             }
         }
@@ -992,7 +1413,7 @@ ApplicationWindow {
         Rectangle {
             visible: window.showDnsModal
             anchors.fill: parent
-            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            color: Theme.modalOverlay
             z: 50
 
             MouseArea {
@@ -1000,14 +1421,11 @@ ApplicationWindow {
                 onClicked: window.showDnsModal = false
             }
 
-            Rectangle {
-                width: 540
-                implicitHeight: dnsModalCol.implicitHeight + 36
+            StickerCard {
+                width: 550
+                implicitHeight: dnsModalCol.implicitHeight + 48
                 anchors.centerIn: parent
-                radius: 14
-                color: "#1b1d26"
-                border.color: Qt.rgba(1, 1, 1, 0.18)
-                border.width: 1
+                cardRadius: 22
 
                 MouseArea { anchors.fill: parent }
 
@@ -1021,18 +1439,18 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Text {
                             text: I18n.t("dnsModalTitle")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 16
-                            font.weight: Font.Bold
+                            font.weight: Font.ExtraBold
                         }
                         Item { Layout.fillWidth: true }
 
-                        GlassButton {
+                        KurumiButton {
                             visible: dnsEngine.fastestProfileIndex >= 0
                             implicitHeight: 34
                             pixelSize: 12
-                            accentFill: true
+                            primaryPink: true
                             text: I18n.t("pickFastest")
                             onClicked: {
                                 dnsEngine.selectFastestProfile();
@@ -1040,7 +1458,7 @@ ApplicationWindow {
                             }
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             implicitHeight: 34
                             pixelSize: 12
                             text: dnsEngine.benchmarking ? I18n.t("benchmarking") : I18n.t("benchmarkAll")
@@ -1054,12 +1472,12 @@ ApplicationWindow {
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             height: 54
-                            radius: 8
+                            radius: 14
                             readonly property bool sel: modelData.isSelected
-                            color: sel ? Qt.rgba(76/255, 194/255, 255/255, 0.16)
-                                       : (pMa.containsMouse ? Theme.btnHover : Theme.btnBg)
-                            border.color: sel ? Theme.accent : Theme.btnBorder
-                            border.width: 1
+                            color: sel ? Theme.modeActiveBg
+                                       : (pMa.containsMouse ? Theme.hoverTint : Theme.insetBg)
+                            border.color: Theme.ink
+                            border.width: 2
 
                             RowLayout {
                                 anchors.fill: parent
@@ -1074,14 +1492,15 @@ ApplicationWindow {
                                         spacing: 8
                                         Text {
                                             text: modelData.name
-                                            color: Theme.textPrimary
+                                            color: sel ? Theme.modeActiveFg : Theme.ink
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: 14
-                                            font.weight: Font.DemiBold
+                                            font.pixelSize: 13.5
+                                            font.weight: Font.ExtraBold
                                         }
                                         Text {
                                             text: modelData.badge
-                                            color: Theme.accent
+                                            color: sel ? Theme.modeActiveFg : Theme.sfx
+                                            opacity: sel ? 0.78 : 1.0
                                             font.family: Theme.fontFamily
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -1089,18 +1508,19 @@ ApplicationWindow {
                                     }
                                     Text {
                                         text: modelData.primaryIp + " · " + modelData.secondaryIp + " · " + modelData.dohUrl
-                                        color: Theme.textSecondary
+                                        color: sel ? Theme.modeActiveFg : Theme.muted
+                                        opacity: sel ? 0.72 : 1.0
                                         font.family: Theme.monoFont
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
-                                        width: 380
+                                        width: 390
                                     }
                                 }
 
                                 Text {
                                     visible: modelData.latencyMs !== -1
                                     text: modelData.latencyMs > 0 ? (modelData.latencyMs + " ms") : "—"
-                                    color: modelData.latencyMs > 0 ? Theme.accentGreenText : Theme.textMuted
+                                    color: sel ? Theme.modeActiveFg : (modelData.latencyMs > 0 ? Theme.sfx : Theme.muted)
                                     font.family: Theme.monoFont
                                     font.pixelSize: 12
                                     font.weight: Font.Bold
@@ -1133,18 +1553,19 @@ ApplicationWindow {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 36
-                                radius: 7
+                                radius: 18
                                 clip: true
-                                color: Qt.rgba(0, 0, 0, 0.35)
-                                border.color: Theme.btnBorder
+                                color: Theme.inputBg
+                                border.color: Theme.ink
+                                border.width: 2
                                 TextInput {
                                     id: cIp1
                                     anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
                                     verticalAlignment: TextInput.AlignVCenter
                                     text: dnsEngine.customPrimaryIp
-                                    color: Theme.textPrimary
+                                    color: Theme.ink
                                     font.family: Theme.monoFont
                                     font.pixelSize: 12
                                     selectByMouse: true
@@ -1155,18 +1576,19 @@ ApplicationWindow {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 36
-                                radius: 7
+                                radius: 18
                                 clip: true
-                                color: Qt.rgba(0, 0, 0, 0.35)
-                                border.color: Theme.btnBorder
+                                color: Theme.inputBg
+                                border.color: Theme.ink
+                                border.width: 2
                                 TextInput {
                                     id: cIp2
                                     anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
                                     verticalAlignment: TextInput.AlignVCenter
                                     text: dnsEngine.customSecondaryIp
-                                    color: Theme.textPrimary
+                                    color: Theme.ink
                                     font.family: Theme.monoFont
                                     font.pixelSize: 12
                                     selectByMouse: true
@@ -1182,18 +1604,19 @@ ApplicationWindow {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 36
-                                radius: 7
+                                radius: 18
                                 clip: true
-                                color: Qt.rgba(0, 0, 0, 0.35)
-                                border.color: Theme.btnBorder
+                                color: Theme.inputBg
+                                border.color: Theme.ink
+                                border.width: 2
                                 TextInput {
                                     id: cDoh
                                     anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
                                     verticalAlignment: TextInput.AlignVCenter
                                     text: dnsEngine.customDohUrl
-                                    color: Theme.textPrimary
+                                    color: Theme.ink
                                     font.family: Theme.monoFont
                                     font.pixelSize: 11
                                     selectByMouse: true
@@ -1201,10 +1624,10 @@ ApplicationWindow {
                                 }
                             }
 
-                            GlassButton {
+                            KurumiButton {
                                 implicitHeight: 36
                                 pixelSize: 12
-                                accentFill: true
+                                primaryPink: true
                                 text: I18n.t("customDnsSave")
                                 onClicked: {
                                     dnsEngine.saveCustomDns(cIp1.text, cIp2.text, cDoh.text);
@@ -1220,7 +1643,7 @@ ApplicationWindow {
         Rectangle {
             visible: window.showToolsModal
             anchors.fill: parent
-            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            color: Theme.modalOverlay
             z: 50
 
             MouseArea {
@@ -1228,14 +1651,11 @@ ApplicationWindow {
                 onClicked: window.showToolsModal = false
             }
 
-            Rectangle {
-                width: 500
-                implicitHeight: toolsModalCol.implicitHeight + 36
+            StickerCard {
+                width: 510
+                implicitHeight: toolsModalCol.implicitHeight + 48
                 anchors.centerIn: parent
-                radius: 14
-                color: "#1b1d26"
-                border.color: Qt.rgba(1, 1, 1, 0.18)
-                border.width: 1
+                cardRadius: 22
 
                 MouseArea { anchors.fill: parent }
 
@@ -1249,16 +1669,16 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Text {
                             text: I18n.t("toolsModalTitle")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 16
-                            font.weight: Font.Bold
+                            font.weight: Font.ExtraBold
                         }
                         Item { Layout.fillWidth: true }
-                        GlassButton {
+                        KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 13
+                            pixelSize: 12.5
                             text: I18n.t("closeBtn")
                             onClicked: window.showToolsModal = false
                         }
@@ -1266,55 +1686,30 @@ ApplicationWindow {
 
                     Text {
                         text: I18n.t("logoSection")
-                        color: Theme.textSecondary
+                        color: Theme.muted
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.6
+                        font.pixelSize: 11.5
+                        font.weight: Font.Bold
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        Rectangle {
+                        StickerLogo {
                             width: 52
                             height: 52
-                            radius: 10
-                            color: Qt.rgba(1, 1, 1, 0.08)
-                            border.color: Theme.btnBorder
-                            border.width: 1
-
-                            AnimatedImage {
-                                anchors.fill: parent
-                                anchors.margins: 6
-                                visible: dnsEngine.customLogoUrl !== ""
-                                source: dnsEngine.customLogoUrl
-                                playing: visible && window.showToolsModal
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                            }
-
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 5
-                                visible: dnsEngine.customLogoUrl === ""
-                                source: "qrc:/qt/qml/YuYuDNS/assets/header_logo.png"
-                                sourceSize: Qt.size(128, 128)
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                                mipmap: true
-                            }
+                            boxRadius: 12
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
-                            accentFill: true
+                            primaryPink: true
                             text: I18n.t("pickLogoBtn")
                             onClicked: dnsEngine.chooseCustomLogo()
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             visible: dnsEngine.customLogoUrl !== ""
                             text: I18n.t("resetLogoBtn")
                             onClicked: dnsEngine.resetCustomLogo()
@@ -1326,11 +1721,12 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             text: I18n.t("orbLogoSwitch")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
+                            font.weight: Font.Bold
                         }
-                        GlassSwitch {
+                        KurumiSwitch {
                             checked: dnsEngine.showLogoInOrb
                             onToggled: function(v) { dnsEngine.showLogoInOrb = v; }
                         }
@@ -1340,32 +1736,31 @@ ApplicationWindow {
 
                     Text {
                         text: I18n.t("netToolsSection")
-                        color: Theme.textSecondary
+                        color: Theme.muted
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.6
+                        font.pixelSize: 11.5
+                        font.weight: Font.Bold
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: I18n.t("flushDnsBtn")
                             onClicked: dnsEngine.flushDnsCache()
                         }
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: I18n.t("resetProxyBtn")
                             onClicked: dnsEngine.emergencyResetProxy()
                         }
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: I18n.t("renewWarpBtn")
                             onClicked: dnsEngine.regenerateWarpIdentity()
                         }
@@ -1378,11 +1773,12 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             text: I18n.t("traySwitch")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
+                            font.weight: Font.Bold
                         }
-                        GlassSwitch {
+                        KurumiSwitch {
                             checked: dnsEngine.minimizeToTray
                             onToggled: function(v) { dnsEngine.minimizeToTray = v; }
                         }
@@ -1394,7 +1790,7 @@ ApplicationWindow {
         Rectangle {
             visible: window.showChangelogModal
             anchors.fill: parent
-            color: Qt.rgba(6/255, 8/255, 14/255, 0.72)
+            color: Theme.modalOverlay
             z: 50
 
             MouseArea {
@@ -1402,14 +1798,11 @@ ApplicationWindow {
                 onClicked: window.showChangelogModal = false
             }
 
-            Rectangle {
-                width: 560
-                height: 490
+            StickerCard {
+                width: 570
+                height: 500
                 anchors.centerIn: parent
-                radius: 14
-                color: "#1b1d26"
-                border.color: Qt.rgba(1, 1, 1, 0.18)
-                border.width: 1
+                cardRadius: 22
 
                 MouseArea { anchors.fill: parent }
 
@@ -1424,49 +1817,49 @@ ApplicationWindow {
 
                         Text {
                             text: I18n.t("changelogTitle")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 16
-                            font.weight: Font.Bold
+                            font.weight: Font.ExtraBold
                         }
 
                         Rectangle {
-                            height: 20
-                            width: verBadgeTxt.implicitWidth + 12
-                            radius: 10
-                            color: Qt.rgba(76/255, 194/255, 255/255, 0.16)
+                            height: 22
+                            width: verBadgeTxt.implicitWidth + 14
+                            radius: 11
+                            color: Theme.sakura
                             Text {
                                 id: verBadgeTxt
                                 anchors.centerIn: parent
                                 text: "v" + updateManager.currentVersion
-                                color: Theme.accent
+                                color: "#1B1A1F"
                                 font.family: Theme.monoFont
                                 font.pixelSize: 11
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                             }
                         }
 
                         Item { Layout.fillWidth: true }
 
-                        GlassButton {
+                        KurumiButton {
                             implicitHeight: 32
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: updateManager.checking ? I18n.t("checkingUpdate") : I18n.t("checkUpdateBtn")
                             onClicked: updateManager.checkForUpdates(false)
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: I18n.t("refreshBtn")
                             onClicked: updateManager.fetchChangelog(true)
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 12
+                            pixelSize: 11.5
                             text: I18n.t("closeBtn")
                             onClicked: window.showChangelogModal = false
                         }
@@ -1475,15 +1868,11 @@ ApplicationWindow {
                     Rectangle {
                         visible: updateManager.statusMessage !== ""
                         Layout.fillWidth: true
-                        height: 36
-                        radius: 8
-                        color: updateManager.updateAvailable
-                               ? Qt.rgba(76/255, 194/255, 255/255, 0.14)
-                               : Qt.rgba(1, 1, 1, 0.05)
-                        border.width: 1
-                        border.color: updateManager.updateAvailable
-                                      ? Qt.rgba(76/255, 194/255, 255/255, 0.35)
-                                      : Qt.rgba(1, 1, 1, 0.10)
+                        height: 38
+                        radius: 12
+                        color: Theme.insetBg
+                        border.width: 1.5
+                        border.color: updateManager.updateAvailable ? Theme.sakura : Theme.divider
 
                         RowLayout {
                             anchors.fill: parent
@@ -1494,16 +1883,16 @@ ApplicationWindow {
                             Text {
                                 Layout.fillWidth: true
                                 text: updateManager.statusMessage
-                                color: updateManager.updateAvailable ? Theme.accent : Theme.textSecondary
+                                color: updateManager.updateAvailable ? Theme.sfx : Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
 
-                            GlassButton {
+                            KurumiButton {
                                 visible: updateManager.updateAvailable && !updateManager.downloading
-                                accentFill: true
-                                implicitHeight: 26
+                                primaryPink: true
+                                implicitHeight: 28
                                 pixelSize: 11
                                 text: I18n.t("updateNowBtn")
                                 onClicked: {
@@ -1518,7 +1907,7 @@ ApplicationWindow {
                         visible: updateManager.changelogError !== ""
                         Layout.fillWidth: true
                         text: updateManager.changelogError
-                        color: Theme.accentAmber
+                        color: Theme.blush
                         font.family: Theme.fontFamily
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
@@ -1536,7 +1925,7 @@ ApplicationWindow {
                             visible: commitList.count === 0 && updateManager.changelogError === ""
                             anchors.centerIn: parent
                             text: I18n.t("noCommitsYet")
-                            color: Theme.textMuted
+                            color: Theme.muted
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
                         }
@@ -1544,10 +1933,10 @@ ApplicationWindow {
                         delegate: Rectangle {
                             width: commitList.width
                             implicitHeight: commitCol.implicitHeight + 18
-                            radius: 8
-                            color: cMa.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(1, 1, 1, 0.045)
-                            border.width: 1
-                            border.color: Qt.rgba(1, 1, 1, 0.10)
+                            radius: 12
+                            color: cMa.containsMouse ? Theme.hoverTint : Theme.insetBg
+                            border.width: 1.5
+                            border.color: Theme.divider
 
                             Column {
                                 id: commitCol
@@ -1561,24 +1950,17 @@ ApplicationWindow {
                                     width: parent.width
                                     spacing: 8
 
-                                    Rectangle {
-                                        height: 18
-                                        width: shaTxt.implicitWidth + 10
-                                        radius: 5
-                                        color: Qt.rgba(76/255, 194/255, 255/255, 0.14)
-                                        Text {
-                                            id: shaTxt
-                                            anchors.centerIn: parent
-                                            text: modelData.sha
-                                            color: Theme.accent
-                                            font.family: Theme.monoFont
-                                            font.pixelSize: 11
-                                        }
+                                    Text {
+                                        text: modelData.sha
+                                        color: Theme.sfx
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
                                     }
 
                                     Text {
                                         text: modelData.author
-                                        color: Theme.textMuted
+                                        color: Theme.muted
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 11
                                     }
@@ -1587,7 +1969,7 @@ ApplicationWindow {
 
                                     Text {
                                         text: modelData.date
-                                        color: Theme.textMuted
+                                        color: Theme.muted
                                         font.family: Theme.monoFont
                                         font.pixelSize: 11
                                     }
@@ -1596,10 +1978,10 @@ ApplicationWindow {
                                 Text {
                                     width: parent.width
                                     text: modelData.title
-                                    color: Theme.textPrimary
+                                    color: Theme.ink
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 13
-                                    font.weight: Font.Medium
+                                    font.weight: Font.Bold
                                     wrapMode: Text.WordWrap
                                 }
                             }
@@ -1624,7 +2006,7 @@ ApplicationWindow {
         Rectangle {
             visible: window.showUpdateModal
             anchors.fill: parent
-            color: Qt.rgba(6/255, 8/255, 14/255, 0.76)
+            color: Theme.modalOverlay
             z: 60
 
             MouseArea {
@@ -1634,14 +2016,11 @@ ApplicationWindow {
                 }
             }
 
-            Rectangle {
-                width: 460
-                implicitHeight: updCol.implicitHeight + 36
+            StickerCard {
+                width: 470
+                implicitHeight: updCol.implicitHeight + 48
                 anchors.centerIn: parent
-                radius: 14
-                color: "#1b1d26"
-                border.color: Qt.rgba(76/255, 194/255, 255/255, 0.35)
-                border.width: 1
+                cardRadius: 22
 
                 MouseArea { anchors.fill: parent }
 
@@ -1655,18 +2034,18 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Text {
                             text: I18n.t("updateModalTitle")
-                            color: Theme.textPrimary
+                            color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 16
-                            font.weight: Font.Bold
+                            font.weight: Font.ExtraBold
                         }
                         Item { Layout.fillWidth: true }
                         Text {
                             text: "v" + updateManager.currentVersion + " → " + updateManager.latestVersion
-                            color: Theme.accent
+                            color: Theme.sfx
                             font.family: Theme.monoFont
                             font.pixelSize: 12
-                            font.weight: Font.DemiBold
+                            font.weight: Font.Bold
                         }
                     }
 
@@ -1674,7 +2053,7 @@ ApplicationWindow {
                         visible: updateManager.releaseNotes !== ""
                         Layout.fillWidth: true
                         text: updateManager.releaseNotes
-                        color: Theme.textSecondary
+                        color: Theme.descText
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap
@@ -1685,7 +2064,7 @@ ApplicationWindow {
                     Text {
                         Layout.fillWidth: true
                         text: updateManager.statusMessage
-                        color: Theme.textSecondary
+                        color: Theme.muted
                         font.family: Theme.monoFont
                         font.pixelSize: 12
                     }
@@ -1693,16 +2072,18 @@ ApplicationWindow {
                     Rectangle {
                         visible: updateManager.downloading || updateManager.downloadProgress > 0
                         Layout.fillWidth: true
-                        height: 8
-                        radius: 4
-                        color: Qt.rgba(1, 1, 1, 0.10)
+                        height: 10
+                        radius: 5
+                        color: Theme.insetBg
+                        border.width: 1
+                        border.color: Theme.ink
                         clip: true
 
                         Rectangle {
                             height: parent.height
                             width: parent.width * (updateManager.downloadProgress / 100.0)
-                            radius: 4
-                            color: Theme.accent
+                            radius: 5
+                            color: Theme.sakura
                             Behavior on width { NumberAnimation { duration: 120 } }
                         }
                     }
@@ -1712,14 +2093,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 10
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
                             visible: !updateManager.downloading && !updateManager.installing
                             text: I18n.t("updateLaterBtn")
                             onClicked: window.showUpdateModal = false
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
                             visible: updateManager.downloading && !updateManager.installing
                             text: I18n.t("cancelBtn")
@@ -1729,10 +2110,10 @@ ApplicationWindow {
                             }
                         }
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
                             visible: !updateManager.downloading && !updateManager.installing
-                            accentFill: true
+                            primaryPink: true
                             text: I18n.t("updateNowBtn")
                             onClicked: updateManager.startDownloadAndInstall()
                         }
@@ -1744,7 +2125,7 @@ ApplicationWindow {
         Rectangle {
             visible: window.showCloseModal
             anchors.fill: parent
-            color: Qt.rgba(6/255, 8/255, 14/255, 0.76)
+            color: Theme.modalOverlay
             z: 70
 
             MouseArea {
@@ -1752,14 +2133,11 @@ ApplicationWindow {
                 onClicked: window.showCloseModal = false
             }
 
-            Rectangle {
-                width: 340
-                implicitHeight: closeCol.implicitHeight + 32
+            StickerCard {
+                width: 360
+                implicitHeight: closeCol.implicitHeight + 44
                 anchors.centerIn: parent
-                radius: 12
-                color: "#1b1d26"
-                border.color: Qt.rgba(1, 1, 1, 0.18)
-                border.width: 1
+                cardRadius: 20
 
                 MouseArea { anchors.fill: parent }
 
@@ -1772,31 +2150,31 @@ ApplicationWindow {
                     Text {
                         Layout.fillWidth: true
                         text: I18n.t("closeModalTitle")
-                        color: Theme.textPrimary
+                        color: Theme.ink
                         font.family: Theme.fontFamily
-                        font.pixelSize: 14
-                        font.weight: Font.Bold
+                        font.pixelSize: 14.5
+                        font.weight: Font.ExtraBold
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: I18n.t("closeModalBody")
-                        color: Theme.textSecondary
+                        color: Theme.descText
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: 12.5
                         lineHeight: 1.35
                         wrapMode: Text.WordWrap
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 7
+                        spacing: 8
 
-                        GlassButton {
+                        KurumiButton {
                             Layout.fillWidth: true
-                            implicitHeight: 36
+                            implicitHeight: 38
                             pixelSize: 13
-                            accentFill: true
+                            primaryPink: true
                             text: I18n.t("closeKeepTrayBtn")
                             onClicked: {
                                 window.showCloseModal = false;
@@ -1807,13 +2185,13 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 7
+                            spacing: 8
 
-                            GlassButton {
+                            KurumiButton {
                                 Layout.fillWidth: true
                                 implicitHeight: 36
                                 pixelSize: 12
-                                textColorOverride: "#ff7b72"
+                                textColorOverride: Theme.blush
                                 text: I18n.t("closeResetQuitBtn")
                                 onClicked: {
                                     window.showCloseModal = false;
@@ -1823,8 +2201,8 @@ ApplicationWindow {
                                 }
                             }
 
-                            GlassButton {
-                                implicitWidth: 76
+                            KurumiButton {
+                                implicitWidth: 80
                                 implicitHeight: 36
                                 pixelSize: 12
                                 ghost: true

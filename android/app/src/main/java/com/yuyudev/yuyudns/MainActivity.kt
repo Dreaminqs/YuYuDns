@@ -10,7 +10,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
 import com.yuyudev.yuyudns.ui.YuYuDnsScreen
 import com.yuyudev.yuyudns.vpn.YuYuDnsVpnService
@@ -27,7 +31,7 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* optional */ }
+    ) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +47,12 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            val state by YuYuDnsRepository.state.collectAsState()
+            LaunchedEffect(state.darkTheme) {
+                val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+                ctrl.isAppearanceLightStatusBars = !state.darkTheme
+                ctrl.isAppearanceLightNavigationBars = !state.darkTheme
+            }
             YuYuDnsScreen(
                 onToggleShield = { handleToggleShield() }
             )

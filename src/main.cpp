@@ -5,6 +5,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QFont>
+#include <QFontDatabase>
 #include <QIcon>
 #include <QTimer>
 #include <cstdlib>
@@ -40,42 +41,19 @@ struct WINDOWCOMPOSITIONATTRIBDATA {
 
 using SetWindowCompositionAttributeFn = BOOL(WINAPI *)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 
-// Uses SetWindowCompositionAttribute Acrylic so transparency & Gaussian blur stay 100% identical in both Windowed and Maximized states
-static void applyWindowsAcrylicBlur(HWND hwnd, double opacity01, bool isMaximized = false) {
+static void applyWindowsKurumiFrame(HWND hwnd, bool darkMode, bool isMaximized = false) {
     if (!hwnd) return;
 
-    BOOL useDark = TRUE;
+    BOOL useDark = darkMode ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark));
 
     int cornerPref = isMaximized ? 1 /*DWMWCP_DONOTROUND*/ : 2 /*DWMWCP_ROUND*/;
     DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
 
-    // Disable DWM extended frame & system backdrop so Windows 11 never draws ghost caption glyphs or disables transparency when maximized
     const MARGINS zeroMargins = {0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(hwnd, &zeroMargins);
     int noSystemBackdrop = 1; // DWMSBT_NONE
     DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &noSystemBackdrop, sizeof(noSystemBackdrop));
-
-    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
-    if (!hUser32) return;
-    auto setWca = reinterpret_cast<SetWindowCompositionAttributeFn>(
-        GetProcAddress(hUser32, "SetWindowCompositionAttribute"));
-    if (!setWca) return;
-
-    int alphaByte = static_cast<int>(opacity01 * 210.0);
-    if (alphaByte < 45) alphaByte = 45;
-    if (alphaByte > 238) alphaByte = 238;
-
-    ACCENT_POLICY accent{};
-    accent.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
-    accent.AccentFlags = 2;
-    accent.GradientColor = (static_cast<DWORD>(alphaByte) << 24) | 0x00241D1B;
-
-    WINDOWCOMPOSITIONATTRIBDATA data{};
-    data.Attrib = 19; // WCA_ACCENT_POLICY
-    data.pvData = &accent;
-    data.cbData = sizeof(accent);
-    setWca(hwnd, &data);
 }
 
 class FramelessSnapEventFilter : public QAbstractNativeEventFilter {
@@ -177,7 +155,7 @@ public:
                     tray->syncNativeZoomState(maxNow);
                 }
                 if (dns) {
-                    applyWindowsAcrylicBlur(targetHwnd, dns->glassOpacity(), maxNow);
+                    applyWindowsKurumiFrame(targetHwnd, dns->isDarkTheme(), maxNow);
                 }
             }
             break;
@@ -219,13 +197,25 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("YuYuDNS");
     app.setOrganizationName("YuYuDev");
-    app.setApplicationVersion("1.1.2");
+    app.setApplicationVersion("1.1.3");
 
     QQuickStyle::setStyle("Basic");
 
-    QFont defaultFont("Segoe UI Variable Text", 10);
+    const char *bundledFonts[] = {
+        ":/qt/qml/YuYuDNS/assets/fonts/mplus_medium.ttf",
+        ":/qt/qml/YuYuDNS/assets/fonts/mplus_bold.ttf",
+        ":/qt/qml/YuYuDNS/assets/fonts/mplus_extrabold.ttf",
+        ":/qt/qml/YuYuDNS/assets/fonts/yomogi_regular.ttf",
+        ":/qt/qml/YuYuDNS/assets/fonts/dmmono_regular.ttf",
+        ":/qt/qml/YuYuDNS/assets/fonts/dmmono_medium.ttf"
+    };
+    for (const char *f : bundledFonts) {
+        QFontDatabase::addApplicationFont(QString::fromLatin1(f));
+    }
+
+    QFont defaultFont("M PLUS Rounded 1c", 10);
     defaultFont.setStyleHint(QFont::SansSerif);
-    defaultFont.setFamilies({"Segoe UI Variable Text", "Segoe UI", "Inter", "Arial"});
+    defaultFont.setFamilies({"M PLUS Rounded 1c", "Segoe UI Variable Text", "Segoe UI"});
     app.setFont(defaultFont);
 
     QIcon appIcon(":/qt/qml/YuYuDNS/assets/header_logo.png");
@@ -302,8 +292,11 @@ int main(int argc, char *argv[]) {
             SetWindowPos(mainHwnd, nullptr, initRc.left, initRc.top, initW, initH,
                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-            // 3. Apply uniform frosted Acrylic blur (same transparency in both windowed and maximized)
-            applyWindowsAcrylicBlur(mainHwnd, dnsEngine.glassOpacity(), false);
+            applyWindowsKurumiFrame(mainHwnd, dnsEngine.isDarkTheme(), false);
+
+            QObject::connect(&dnsEngine, &DnsEngine::darkThemeChanged, win, [mainHwnd, &dnsEngine]() {
+                applyWindowsKurumiFrame(mainHwnd, dnsEngine.isDarkTheme(), IsZoomed(mainHwnd));
+            });
 
             trayManager.setTargetWindow(win);
             trayManager.setCustomIconSource(dnsEngine.customLogoUrl());

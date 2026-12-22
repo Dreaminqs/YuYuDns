@@ -32,6 +32,7 @@ data class UiState(
     val dohQuerySuccess: Boolean = false,
     val dohQueryRunning: Boolean = false,
     val language: String = "tr",
+    val darkTheme: Boolean = true,
     val changelog: List<ChangelogCommit> = emptyList(),
     val changelogLoading: Boolean = false,
     val changelogError: String = "",
@@ -45,7 +46,7 @@ data class UiState(
 }
 
 object YuYuDnsRepository {
-    const val CURRENT_VERSION = "1.1.2"
+    const val CURRENT_VERSION = "1.1.3"
     private const val PREFS_NAME = "yuyudns_prefs"
 
     val dohClient = DohClient()
@@ -61,6 +62,7 @@ object YuYuDnsRepository {
         initialized = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lang = prefs.getString("language", "tr") ?: "tr"
+        val dark = prefs.getBoolean("darkTheme", true)
         val mode = ConnectionMode.fromId(prefs.getInt("mode", ConnectionMode.HTTPS_TCP_443.id))
         val customIp1 = prefs.getString("customIp1", "1.1.1.1") ?: "1.1.1.1"
         val customIp2 = prefs.getString("customIp2", "1.0.0.1") ?: "1.0.0.1"
@@ -72,6 +74,7 @@ object YuYuDnsRepository {
         _state.update {
             it.copy(
                 language = lang,
+                darkTheme = dark,
                 connectionMode = mode,
                 customIp1 = customIp1,
                 customIp2 = customIp2,
@@ -87,6 +90,12 @@ object YuYuDnsRepository {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString("language", clean).apply()
         _state.update { it.copy(language = clean) }
+    }
+
+    fun setDarkTheme(context: Context, dark: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean("darkTheme", dark).apply()
+        _state.update { it.copy(darkTheme = dark) }
     }
 
     fun setConnectionMode(context: Context, mode: ConnectionMode) {

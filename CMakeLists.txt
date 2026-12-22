@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YuYuDNS VERSION 1.1.2 LANGUAGES CXX)
+project(YuYuDNS VERSION 1.1.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,12 @@ qt_add_qml_module(YuYuDNS
     RESOURCES
         assets/logo.png
         assets/header_logo.png
+        assets/fonts/mplus_medium.ttf
+        assets/fonts/mplus_bold.ttf
+        assets/fonts/mplus_extrabold.ttf
+        assets/fonts/yomogi_regular.ttf
+        assets/fonts/dmmono_regular.ttf
+        assets/fonts/dmmono_medium.ttf
     QML_FILES
         qml/Main.qml
         qml/Theme.qml

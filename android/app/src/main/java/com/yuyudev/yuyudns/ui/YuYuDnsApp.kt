@@ -6,6 +6,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -17,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -50,8 +54,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,15 +70,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuyudev.yuyudns.R
@@ -87,18 +104,149 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val BgDeep = Color(0xFF0D0F17)
-private val GlassSurface = Color(0x16FFFFFF)
-private val GlassBorder = Color(0x26FFFFFF)
-private val SheetBg = Color(0xFF171A24)
-private val AccentCyan = Color(0xFF4CC2FF)
-private val AccentDarkText = Color(0xFF00263A)
-private val AccentGreen = Color(0xFF4CD98A)
-private val AccentGreenText = Color(0xFF7EE0A9)
-private val AccentAmber = Color(0xFFF59E0B)
-private val TextPrimary = Color(0xFFF3F4F8)
-private val TextSecondary = Color(0xFFBFC4D2)
-private val TextMuted = Color(0xFF8C91A0)
+private val MPlusRounded = FontFamily(
+    Font(R.font.mplus_medium, FontWeight.Medium),
+    Font(R.font.mplus_bold, FontWeight.Bold),
+    Font(R.font.mplus_extrabold, FontWeight.ExtraBold)
+)
+
+private val YomogiFont = FontFamily(
+    Font(R.font.yomogi_regular, FontWeight.Normal)
+)
+
+private val DmMonoFont = FontFamily(
+    Font(R.font.dmmono_regular, FontWeight.Normal),
+    Font(R.font.dmmono_medium, FontWeight.Medium)
+)
+
+private data class KurumiPalette(
+    val isDark: Boolean,
+    val bg: Color,
+    val cardBg: Color,
+    val cardInnerBorder: Color,
+    val cardHalo: Color,
+    val cardOuterBorder: Color,
+    val insetBg: Color,
+    val ink: Color,
+    val muted: Color,
+    val descText: Color,
+    val sfx: Color,
+    val sakura: Color,
+    val blush: Color,
+    val cocoa: Color,
+    val ringOff: Color,
+    val ringOn: Color,
+    val dialBgOff: Color,
+    val dialBgOn: Color,
+    val dialInnerBorder: Color,
+    val dialIconOff: Color,
+    val dialIconOn: Color,
+    val cordTipBg: Color,
+    val logoBg: Color,
+    val logoInnerBorder: Color,
+    val logoOuterBorder: Color,
+    val btnOffBg: Color,
+    val btnOffFg: Color,
+    val btnOffBorder: Color,
+    val btnOffShade: Color,
+    val btnOnBg: Color,
+    val btnOnFg: Color,
+    val btnOnBorder: Color,
+    val btnOnShade: Color,
+    val pillBg: Color,
+    val pillFg: Color,
+    val modeActiveBg: Color,
+    val modeActiveFg: Color,
+    val modeIdleBg: Color,
+    val modeIdleFg: Color,
+    val inputBg: Color
+)
+
+private val KurumiDark = KurumiPalette(
+    isDark = true,
+    bg = Color(0xFF1B1A1F),
+    cardBg = Color(0xFF2F2D34),
+    cardInnerBorder = Color(0xFF2F2D34),
+    cardHalo = Color(0xFF2F2D34),
+    cardOuterBorder = Color(0xFFECE7E2),
+    insetBg = Color(0xFF1F1E23),
+    ink = Color(0xFFECE7E2),
+    muted = Color(0xFFB8ACA5),
+    descText = Color(0xFFD6CCC5),
+    sfx = Color(0xFFE0AE95),
+    sakura = Color(0xFFF6C3C3),
+    blush = Color(0xFFD9696F),
+    cocoa = Color(0xFF6B4A3F),
+    ringOff = Color(0xFF8A8089),
+    ringOn = Color(0xFFF6C3C3),
+    dialBgOff = Color(0xFF47434F),
+    dialBgOn = Color(0xFFF6C3C3),
+    dialInnerBorder = Color(0xFF2F2D34),
+    dialIconOff = Color(0xFFECE7E2),
+    dialIconOn = Color(0xFF1B1A1F),
+    cordTipBg = Color(0xFF2F2D34),
+    logoBg = Color(0xFFECE7E2),
+    logoInnerBorder = Color(0xFFECE7E2),
+    logoOuterBorder = Color(0xFF2F2D34),
+    btnOffBg = Color(0xFFF6C3C3),
+    btnOffFg = Color(0xFF1B1A1F),
+    btnOffBorder = Color(0xFFF6C3C3),
+    btnOffShade = Color(0xFFA8696F),
+    btnOnBg = Color(0xFF2F2D34),
+    btnOnFg = Color(0xFFECE7E2),
+    btnOnBorder = Color(0xFFECE7E2),
+    btnOnShade = Color(0xFFECE7E2),
+    pillBg = Color(0xFFECE7E2),
+    pillFg = Color(0xFF1B1A1F),
+    modeActiveBg = Color(0xFFECE7E2),
+    modeActiveFg = Color(0xFF1B1A1F),
+    modeIdleBg = Color(0xFF2F2D34),
+    modeIdleFg = Color(0xFFECE7E2),
+    inputBg = Color(0xFF1F1E23)
+)
+
+private val KurumiLight = KurumiPalette(
+    isDark = false,
+    bg = Color(0xFFECE7E2),
+    cardBg = Color(0xFFFFFFFF),
+    cardInnerBorder = Color(0xFF2B2A30),
+    cardHalo = Color(0xFFFFFFFF),
+    cardOuterBorder = Color(0xFFD9D1CA),
+    insetBg = Color(0xFFF5F1ED),
+    ink = Color(0xFF2B2A30),
+    muted = Color(0xFF6E625C),
+    descText = Color(0xFF4A403B),
+    sfx = Color(0xFF6B4A3F),
+    sakura = Color(0xFFF6C3C3),
+    blush = Color(0xFFE58C8C),
+    cocoa = Color(0xFF6B4A3F),
+    ringOff = Color(0xFFB5ABA4),
+    ringOn = Color(0xFFE58C8C),
+    dialBgOff = Color(0xFF2B2A30),
+    dialBgOn = Color(0xFF2B2A30),
+    dialInnerBorder = Color(0xFFFFFFFF),
+    dialIconOff = Color(0xFFECE7E2),
+    dialIconOn = Color(0xFFF6C3C3),
+    cordTipBg = Color(0xFFECE7E2),
+    logoBg = Color(0xFFFFFFFF),
+    logoInnerBorder = Color(0xFF2B2A30),
+    logoOuterBorder = Color(0xFFD9D1CA),
+    btnOffBg = Color(0xFFF6C3C3),
+    btnOffFg = Color(0xFF2B2A30),
+    btnOffBorder = Color(0xFF2B2A30),
+    btnOffShade = Color(0xFF2B2A30),
+    btnOnBg = Color(0xFFFFFFFF),
+    btnOnFg = Color(0xFF2B2A30),
+    btnOnBorder = Color(0xFF2B2A30),
+    btnOnShade = Color(0xFF2B2A30),
+    pillBg = Color(0xFF2B2A30),
+    pillFg = Color(0xFFECE7E2),
+    modeActiveBg = Color(0xFF2B2A30),
+    modeActiveFg = Color(0xFFFFFFFF),
+    modeIdleBg = Color(0xFFFFFFFF),
+    modeIdleFg = Color(0xFF2B2A30),
+    inputBg = Color(0xFFFFFFFF)
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,6 +255,7 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state by YuYuDnsRepository.state.collectAsState()
     val isEn = state.language == "en"
+    val p = if (state.darkTheme) KurumiDark else KurumiLight
 
     var showDnsSheet by remember { mutableStateOf(false) }
     var showChangelogSheet by remember { mutableStateOf(false) }
@@ -146,52 +295,56 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
         }
     }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = AccentCyan,
-            background = BgDeep,
-            surface = SheetBg,
-            onPrimary = AccentDarkText,
-            onBackground = TextPrimary,
-            onSurface = TextPrimary
+    val colorScheme = if (p.isDark) {
+        darkColorScheme(
+            primary = p.sakura,
+            background = p.bg,
+            surface = p.cardBg,
+            onPrimary = p.bg,
+            onBackground = p.ink,
+            onSurface = p.ink
         )
-    ) {
+    } else {
+        lightColorScheme(
+            primary = p.ink,
+            background = p.bg,
+            surface = p.cardBg,
+            onPrimary = Color.White,
+            onBackground = p.ink,
+            onSurface = p.ink
+        )
+    }
+
+    val typography = remember {
+        Typography().let { base ->
+            base.copy(
+                bodyLarge = base.bodyLarge.copy(fontFamily = MPlusRounded),
+                bodyMedium = base.bodyMedium.copy(fontFamily = MPlusRounded),
+                labelLarge = base.labelLarge.copy(fontFamily = MPlusRounded),
+                titleMedium = base.titleMedium.copy(fontFamily = MPlusRounded)
+            )
+        }
+    }
+
+    val bgAnim by animateColorAsState(p.bg, tween(260), label = "bgAnim")
+
+    MaterialTheme(colorScheme = colorScheme, typography = typography) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BgDeep)
+                .background(bgAnim)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x334A2F9A), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.14f),
-                        radius = size.width * 0.7f
-                    ),
-                    radius = size.width * 0.7f,
-                    center = Offset(size.width * 0.12f, size.height * 0.14f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x330F6F8F), Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.85f),
-                        radius = size.width * 0.65f
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.88f, size.height * 0.85f)
-                )
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp)
             ) {
-                TopHeaderBar(
+                KurumiHeaderBar(
+                    p = p,
                     isEn = isEn,
                     hasUpdate = state.updateInfo.updateAvailable,
                     onOpenChangelog = {
@@ -200,6 +353,9 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                             scope.launch { loadChangelog() }
                         }
                     },
+                    onToggleTheme = {
+                        YuYuDnsRepository.setDarkTheme(context, !state.darkTheme)
+                    },
                     onToggleLang = {
                         YuYuDnsRepository.setLanguage(context, if (isEn) "tr" else "en")
                     }
@@ -207,19 +363,24 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
 
                 if (state.updateInfo.updateAvailable) {
                     UpdateBannerCard(
+                        p = p,
                         state = state,
                         isEn = isEn,
                         onUpdate = { triggerUpdate() }
                     )
                 }
 
-                ShieldHeroCard(
+                Spacer(modifier = Modifier.height(2.dp))
+
+                KurumiHeroCard(
+                    p = p,
                     state = state,
                     isEn = isEn,
                     onToggle = onToggleShield
                 )
 
-                ConnectionModeCard(
+                KurumiModeCard(
+                    p = p,
                     mode = state.connectionMode,
                     isEn = isEn,
                     onSelectMode = { newMode ->
@@ -231,7 +392,8 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     }
                 )
 
-                DnsControlCard(
+                KurumiDnsCard(
+                    p = p,
                     state = state,
                     isEn = isEn,
                     queryDomain = queryDomain,
@@ -266,7 +428,16 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     }
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "もぐもぐ · DoH · WARP",
+                    color = p.sfx,
+                    fontFamily = YomogiFont,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                )
             }
         }
 
@@ -274,9 +445,11 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
             ModalBottomSheet(
                 onDismissRequest = { showDnsSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = SheetBg
+                containerColor = p.cardBg,
+                contentColor = p.ink
             ) {
                 DnsPickerSheetContent(
+                    p = p,
                     state = state,
                     isEn = isEn,
                     onBenchmark = { scope.launch { runBenchmark() } },
@@ -300,9 +473,11 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
             ModalBottomSheet(
                 onDismissRequest = { showChangelogSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = SheetBg
+                containerColor = p.cardBg,
+                contentColor = p.ink
             ) {
                 ChangelogSheetContent(
+                    p = p,
                     state = state,
                     isEn = isEn,
                     onRefresh = { scope.launch { loadChangelog() } },
@@ -318,368 +493,699 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
     }
 }
 
-private suspend fun runBenchmark() {
-    val cur = YuYuDnsRepository.state.value
-    if (cur.benchmarking) return
-    YuYuDnsRepository.updateState { it.copy(benchmarking = true) }
-    val tested = YuYuDnsRepository.dohClient.benchmarkProfiles(cur.profiles)
-    var bestIdx = -1
-    var bestMs = Int.MAX_VALUE
-    tested.forEachIndexed { i, p ->
-        if (p.latencyMs > 0 && p.latencyMs < bestMs) {
-            bestMs = p.latencyMs
-            bestIdx = i
-        }
-    }
-    YuYuDnsRepository.updateState {
-        it.copy(
-            profiles = tested,
-            benchmarking = false,
-            fastestProfileIndex = bestIdx
-        )
-    }
+@Composable
+private fun StickerCard(
+    p: KurumiPalette,
+    cornerRadius: Dp = 26.dp,
+    tiltDeg: Float = 0f,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val outerShape = RoundedCornerShape(cornerRadius + 4.dp)
+    val innerShape = RoundedCornerShape(cornerRadius)
+    val haloPad = if (p.isDark) 4.dp else 5.dp
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { rotationZ = tiltDeg }
+            .then(
+                if (!p.isDark) Modifier.shadow(10.dp, outerShape, clip = false, spotColor = Color(0x302B2A30))
+                else Modifier
+            )
+            .background(p.cardHalo, outerShape)
+            .border(2.dp, p.cardOuterBorder, outerShape)
+            .padding(haloPad)
+            .background(p.cardBg, innerShape)
+            .border(2.dp, p.cardInnerBorder, innerShape),
+        content = content
+    )
 }
 
-private suspend fun loadChangelog() {
-    YuYuDnsRepository.updateState { it.copy(changelogLoading = true, changelogError = "") }
-    val res = YuYuDnsRepository.dohClient.fetchGitHubChangelog()
-    YuYuDnsRepository.updateState { st ->
-        res.fold(
-            onSuccess = { list -> st.copy(changelog = list, changelogLoading = false, changelogError = "") },
-            onFailure = { err -> st.copy(changelogLoading = false, changelogError = err.message ?: "Error") }
+@Composable
+private fun StickerLogoBadge(
+    p: KurumiPalette,
+    size: Dp,
+    cornerRadius: Dp,
+    tiltDeg: Float = 0f,
+    modifier: Modifier = Modifier
+) {
+    val outerShape = RoundedCornerShape(cornerRadius + 3.dp)
+    val innerShape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { rotationZ = tiltDeg }
+            .then(
+                if (!p.isDark) Modifier.shadow(8.dp, outerShape, clip = false, spotColor = Color(0x302B2A30))
+                else Modifier
+            )
+            .background(p.logoBg, outerShape)
+            .border(2.dp, p.logoOuterBorder, outerShape)
+            .padding(3.dp)
+            .background(p.logoBg, innerShape)
+            .border(2.dp, p.logoInnerBorder, innerShape)
+            .clip(innerShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.yuyu_logo),
+            contentDescription = "YuYuDNS Logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
         )
     }
 }
 
 @Composable
-private fun TopHeaderBar(
+private fun WavyLinkText(
+    text: String,
+    color: Color,
+    fontSizeSp: Float = 13f,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontFamily = MPlusRounded,
+            fontSize = fontSizeSp.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Canvas(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .width((text.length * 7.2f).dp.coerceAtLeast(48.dp))
+                .height(4.dp)
+        ) {
+            val path = Path()
+            val step = 6.dp.toPx()
+            var x = 0f
+            val mid = size.height / 2f
+            val amp = 1.4.dp.toPx()
+            path.moveTo(0f, mid)
+            var up = true
+            while (x < size.width) {
+                val nextX = (x + step).coerceAtMost(size.width)
+                val cx = (x + nextX) / 2f
+                path.quadraticTo(cx, if (up) mid - amp else mid + amp, nextX, mid)
+                x = nextX
+                up = !up
+            }
+            drawPath(path, color = color, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round))
+        }
+    }
+}
+
+@Composable
+private fun KurumiHeaderBar(
+    p: KurumiPalette,
     isEn: Boolean,
     hasUpdate: Boolean,
     onOpenChangelog: () -> Unit,
+    onToggleTheme: () -> Unit,
     onToggleLang: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x22FFFFFF))
-                .border(1.dp, Color(0x554CC2FF), RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.yuyu_logo),
-                contentDescription = "YuYuDNS Logo",
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+        StickerLogoBadge(p = p, size = 50.dp, cornerRadius = 16.dp)
+
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "YuYuDNS",
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
+                color = p.ink,
+                fontFamily = MPlusRounded,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 23.sp
             )
             Text(
                 text = "v${YuYuDnsRepository.CURRENT_VERSION}",
-                color = TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace
+                color = p.muted,
+                fontFamily = DmMonoFont,
+                fontSize = 12.sp
             )
         }
 
         Box {
-            TextButton(onClick = onOpenChangelog) {
-                Text("Changelog", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
+            WavyLinkText(
+                text = if (isEn) "Changelog" else "Yenilikler",
+                color = p.ink,
+                onClick = onOpenChangelog
+            )
             if (hasUpdate) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 6.dp)
-                        .size(7.dp)
+                        .offset(x = 2.dp, y = 2.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
-                        .background(AccentCyan)
+                        .background(p.blush)
                 )
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = GlassSurface,
-            border = BorderStroke(1.dp, GlassBorder),
-            modifier = Modifier.clickable { onToggleLang() }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(p.cardBg)
+                .border(2.dp, p.ink, CircleShape)
+                .clickable { onToggleTheme() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(18.dp)) {
+                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                if (p.isDark) {
+                    val r = size.minDimension * 0.24f
+                    drawCircle(color = p.sakura, radius = r, style = stroke)
+                    val inner = size.minDimension * 0.36f
+                    val outer = size.minDimension * 0.48f
+                    for (i in 0 until 8) {
+                        val a = i * (PI / 4.0)
+                        drawLine(
+                            color = p.sakura,
+                            start = Offset(center.x + (cos(a) * inner).toFloat(), center.y + (sin(a) * inner).toFloat()),
+                            end = Offset(center.x + (cos(a) * outer).toFloat(), center.y + (sin(a) * outer).toFloat()),
+                            strokeWidth = 1.9.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                } else {
+                    val moon = Path().apply {
+                        val w = size.width
+                        val h = size.height
+                        moveTo(w * 0.72f, h * 0.68f)
+                        cubicTo(w * 0.42f, h * 0.72f, w * 0.24f, h * 0.44f, w * 0.42f, h * 0.18f)
+                        cubicTo(w * 0.14f, h * 0.28f, w * 0.12f, h * 0.72f, w * 0.42f, h * 0.85f)
+                        cubicTo(w * 0.60f, h * 0.92f, w * 0.78f, h * 0.82f, w * 0.84f, h * 0.68f)
+                        close()
+                    }
+                    drawPath(moon, color = p.ink, style = stroke)
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(p.pillBg)
+                .clickable { onToggleLang() },
+            contentAlignment = Alignment.Center
         ) {
             Text(
                 text = if (isEn) "EN" else "TR",
-                color = TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                color = p.pillFg,
+                fontFamily = MPlusRounded,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold
             )
         }
     }
 }
 
 @Composable
-private fun ShieldHeroCard(
+private fun KurumiHeroCard(
+    p: KurumiPalette,
     state: UiState,
     isEn: Boolean,
     onToggle: () -> Unit
 ) {
-    val borderCol by animateColorAsState(
-        targetValue = if (state.connected) Color(0x664CD98A) else GlassBorder,
-        label = "heroBorder"
+    val on = state.connected
+    val ringColor by animateColorAsState(
+        targetValue = if (on) p.ringOn else p.ringOff,
+        animationSpec = tween(250),
+        label = "ringCol"
     )
-    val orbAccent by animateColorAsState(
-        targetValue = when {
-            state.connected -> AccentGreen
-            state.connecting -> AccentAmber
-            else -> AccentCyan
-        },
-        label = "orbAccent"
+    val dialBg by animateColorAsState(
+        targetValue = if (on) p.dialBgOn else p.dialBgOff,
+        animationSpec = tween(250),
+        label = "dialBg"
     )
+    val iconColor by animateColorAsState(
+        targetValue = if (on) p.dialIconOn else p.dialIconOff,
+        animationSpec = tween(250),
+        label = "iconCol"
+    )
+    val blushAlpha by animateFloatAsState(
+        targetValue = if (on) 1f else 0f,
+        animationSpec = tween(300),
+        label = "blush"
+    )
+
     val inf = rememberInfiniteTransition(label = "ringSpin")
     val spinDeg by inf.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8000, easing = LinearEasing),
+            animation = tween(durationMillis = 7000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "deg"
+        label = "spin"
     )
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = GlassSurface,
-        border = BorderStroke(1.dp, borderCol)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 22.dp, horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        StickerCard(p = p, cornerRadius = 28.dp) {
             Box(
-                modifier = Modifier.size(184.dp),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp)
             ) {
                 Canvas(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .rotate(if (state.connecting) spinDeg else 0f)
+                        .align(Alignment.TopStart)
+                        .offset(x = 2.dp, y = (-4).dp)
+                        .size(width = 34.dp, height = 48.dp)
                 ) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val dotRadius = size.minDimension * 0.46f
-                    val dotCount = 60
-                    val dotColor = when {
-                        state.connected -> Color(0x994CD98A)
-                        state.connecting -> Color(0x994CC2FF)
-                        else -> Color(0x38FFFFFF)
+                    val sx = size.width / 40f
+                    val sy = size.height / 56f
+                    val qPath = Path().apply {
+                        moveTo(8f * sx, 16f * sy)
+                        cubicTo(8f * sx, 7f * sy, 15f * sx, 3f * sy, 21f * sx, 3f * sy)
+                        cubicTo(28f * sx, 3f * sy, 33f * sx, 7f * sy, 33f * sx, 14f * sy)
+                        cubicTo(33f * sx, 22f * sy, 23f * sx, 23f * sy, 22f * sx, 32f * sy)
                     }
-                    for (i in 0 until dotCount) {
-                        val ang = (i.toDouble() / dotCount) * 2.0 * PI
-                        val x = cx + (cos(ang) * dotRadius).toFloat()
-                        val y = cy + (sin(ang) * dotRadius).toFloat()
-                        drawCircle(color = dotColor, radius = 2.2.dp.toPx(), center = Offset(x, y))
-                    }
-                    drawCircle(
-                        color = if (state.connected) Color(0x144CD98A) else Color(0x0DFFFFFF),
-                        radius = size.minDimension * 0.37f
-                    )
+                    drawPath(qPath, color = p.ink, style = Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round))
+                    drawCircle(color = p.ink, radius = 3.2.dp.toPx(), center = Offset(22f * sx, 46f * sy))
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(116.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x1CFFFFFF))
-                        .border(1.5.dp, orbAccent.copy(alpha = 0.55f), CircleShape)
-                        .clickable { onToggle() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.yuyu_mascot),
-                        contentDescription = "YuYuDNS Shield",
-                        modifier = Modifier.size(84.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = when {
-                    state.connected -> if (isEn) "Shield active" else "Kalkan açık"
-                    state.connecting -> if (isEn) "Connecting..." else "Bağlanıyor..."
-                    else -> if (isEn) "Shield off" else "Kalkan kapalı"
-                },
-                color = if (state.connected) AccentGreenText else TextPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = when {
-                    state.connected -> "${YuYuDnsRepository.formatUptime(state.uptimeSeconds)} · ${state.coloCity}"
-                    state.connecting && state.statusText.isNotEmpty() -> state.statusText
-                    else -> if (isEn) "Ready for encrypted tunnel" else "Şifreli tünel için hazır"
-                },
-                color = TextSecondary,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-                onClick = onToggle,
-                modifier = Modifier
-                    .fillMaxWidth(0.74f)
-                    .height(46.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.connected || state.connecting) Color(0x22FFFFFF) else AccentCyan,
-                    contentColor = if (state.connected || state.connecting) TextPrimary else AccentDarkText
-                )
-            ) {
                 Text(
-                    text = if (state.connected || state.connecting) {
-                        if (isEn) "Disconnect" else "Bağlantıyı kes"
-                    } else {
-                        if (isEn) "Connect" else "Bağlan"
+                    text = when {
+                        on -> "ふふん♪"
+                        state.connecting -> "…"
+                        else -> "もぐ…？"
                     },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    color = p.sfx,
+                    fontFamily = YomogiFont,
+                    fontSize = 17.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = 42.dp, y = 4.dp)
+                        .rotate(-10f)
                 )
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(width = 216.dp, height = 244.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .size(210.dp)
+                                .rotate(if (state.connecting) spinDeg else 0f)
+                        ) {
+                            val r = size.minDimension * 0.47f
+                            val dotCount = 52
+                            for (i in 0 until dotCount) {
+                                val a = (i.toDouble() / dotCount) * 2.0 * PI
+                                drawCircle(
+                                    color = ringColor,
+                                    radius = 1.8.dp.toPx(),
+                                    center = Offset(
+                                        center.x + (cos(a) * r).toFloat(),
+                                        center.y + (sin(a) * r).toFloat()
+                                    )
+                                )
+                            }
+                        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(0.74f),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(if (isEn) "Exit IP" else "Çıkış IP", color = TextMuted, fontSize = 12.sp)
-                    Text(
-                        text = if (state.connected && state.exitIp.isNotEmpty()) state.exitIp else "—",
-                        color = TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(if (isEn) "Latency" else "Gecikme", color = TextMuted, fontSize = 12.sp)
-                    Text(
-                        text = if (state.connected && state.latencyMs > 0) "${state.latencyMs} ms" else "— ms",
-                        color = if (state.connected && state.latencyMs > 0) AccentGreenText else TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                        Canvas(modifier = Modifier.size(width = 210.dp, height = 244.dp)) {
+                            val sx = size.width / 210f
+                            val sy = size.height / 250f
+                            val cordStroke = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round)
+                            val leftCord = Path().apply {
+                                moveTo(84f * sx, 176f * sy)
+                                cubicTo(82f * sx, 194f * sy, 88f * sx, 206f * sy, 82f * sx, 222f * sy)
+                            }
+                            val rightCord = Path().apply {
+                                moveTo(126f * sx, 176f * sy)
+                                cubicTo(128f * sx, 194f * sy, 122f * sx, 206f * sy, 128f * sx, 222f * sy)
+                            }
+                            drawPath(leftCord, color = p.ink, style = cordStroke)
+                            drawPath(rightCord, color = p.ink, style = cordStroke)
+
+                            val tipStroke = Stroke(width = 2.3.dp.toPx())
+                            drawRoundRect(
+                                color = p.cordTipBg,
+                                topLeft = Offset(76f * sx, 222f * sy),
+                                size = Size(12f * sx, 18f * sy),
+                                cornerRadius = CornerRadius(4.dp.toPx())
+                            )
+                            drawRoundRect(
+                                color = p.ink,
+                                topLeft = Offset(76f * sx, 222f * sy),
+                                size = Size(12f * sx, 18f * sy),
+                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                style = tipStroke
+                            )
+                            drawRoundRect(
+                                color = p.cordTipBg,
+                                topLeft = Offset(122f * sx, 222f * sy),
+                                size = Size(12f * sx, 18f * sy),
+                                cornerRadius = CornerRadius(4.dp.toPx())
+                            )
+                            drawRoundRect(
+                                color = p.ink,
+                                topLeft = Offset(122f * sx, 222f * sy),
+                                size = Size(12f * sx, 18f * sy),
+                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                style = tipStroke
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 25.dp)
+                                .size(160.dp)
+                                .clip(CircleShape)
+                                .background(p.ink)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(p.dialInnerBorder)
+                                .padding(5.dp)
+                                .clip(CircleShape)
+                                .background(dialBg)
+                                .clickable { onToggle() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(60.dp)) {
+                                val sw = 5.2.dp.toPx()
+                                drawLine(
+                                    color = iconColor,
+                                    start = Offset(center.x, size.height * 0.12f),
+                                    end = Offset(center.x, size.height * 0.46f),
+                                    strokeWidth = sw,
+                                    cap = StrokeCap.Round
+                                )
+                                val inset = size.minDimension * 0.17f
+                                drawArc(
+                                    color = iconColor,
+                                    startAngle = -52f,
+                                    sweepAngle = 284f,
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+
+                        if (blushAlpha > 0.01f) {
+                            Canvas(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset(x = 2.dp, y = 116.dp)
+                                    .size(width = 44.dp, height = 16.dp)
+                            ) {
+                                val c = p.blush.copy(alpha = blushAlpha)
+                                val sw = 2.8.dp.toPx()
+                                listOf(4f, 16f, 28f).forEach { x ->
+                                    drawLine(
+                                        color = c,
+                                        start = Offset(x.dp.toPx(), 13.dp.toPx()),
+                                        end = Offset((x + 6f).dp.toPx(), 3.dp.toPx()),
+                                        strokeWidth = sw,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                            Canvas(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-2).dp, y = 116.dp)
+                                    .size(width = 44.dp, height = 16.dp)
+                            ) {
+                                val c = p.blush.copy(alpha = blushAlpha)
+                                val sw = 2.8.dp.toPx()
+                                listOf(4f, 16f, 28f).forEach { x ->
+                                    drawLine(
+                                        color = c,
+                                        start = Offset(x.dp.toPx(), 13.dp.toPx()),
+                                        end = Offset((x + 6f).dp.toPx(), 3.dp.toPx()),
+                                        strokeWidth = sw,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = when {
+                                on -> if (isEn) "Shield active" else "Kalkan açık"
+                                state.connecting -> if (isEn) "Connecting..." else "Bağlanıyor..."
+                                else -> if (isEn) "Shield off" else "Kalkan kapalı"
+                            },
+                            color = p.ink,
+                            fontFamily = MPlusRounded,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = when {
+                                on -> "${YuYuDnsRepository.formatUptime(state.uptimeSeconds)} · ${state.coloCity.ifBlank { if (isEn) "Encrypted tunnel" else "Trafiğin şifreli tünelde" }}"
+                                state.connecting -> state.statusText.ifBlank { if (isEn) "Opening tunnel..." else "Tünel açılıyor..." }
+                                state.statusText.isNotBlank() -> state.statusText
+                                else -> if (isEn) "Ready for encrypted tunnel" else "Şifreli tünele hazır"
+                            },
+                            color = p.muted,
+                            fontFamily = MPlusRounded,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    val btnBg = if (on) p.btnOnBg else p.btnOffBg
+                    val btnFg = if (on) p.btnOnFg else p.btnOffFg
+                    val btnBorder = if (on) p.btnOnBorder else p.btnOffBorder
+                    val btnShade = if (on) p.btnOnShade else p.btnOffShade
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .align(Alignment.BottomCenter)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(btnShade)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .align(Alignment.TopCenter)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(btnBg)
+                                .border(2.dp, btnBorder, RoundedCornerShape(999.dp))
+                                .clickable { onToggle() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when {
+                                    on -> if (isEn) "Disconnect" else "Bağlantıyı kes"
+                                    state.connecting -> if (isEn) "Cancel" else "İptal"
+                                    else -> if (isEn) "Connect" else "Bağlan"
+                                },
+                                color = btnFg,
+                                fontFamily = MPlusRounded,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TelemetryBox(
+                            p = p,
+                            label = if (isEn) "Exit IP" else "Çıkış IP",
+                            value = if (on && state.exitIp.isNotEmpty()) state.exitIp else "—",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryBox(
+                            p = p,
+                            label = if (isEn) "Latency" else "Gecikme",
+                            value = if (on && state.latencyMs >= 0) "${state.latencyMs} ms" else "— ms",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
+
+        StickerLogoBadge(
+            p = p,
+            size = 86.dp,
+            cornerRadius = 22.dp,
+            tiltDeg = 7f,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 4.dp, y = (-20).dp)
+        )
     }
 }
 
 @Composable
-private fun ConnectionModeCard(
+private fun TelemetryBox(
+    p: KurumiPalette,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.insetBg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            color = p.muted,
+            fontFamily = MPlusRounded,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = value,
+            color = p.ink,
+            fontFamily = DmMonoFont,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun KurumiModeCard(
+    p: KurumiPalette,
     mode: ConnectionMode,
     isEn: Boolean,
     onSelectMode: (ConnectionMode) -> Unit
 ) {
-    val options = listOf(
-        ConnectionMode.HTTPS_TCP_443 to "HTTPS · 443",
-        ConnectionMode.FAST_QUIC to (if (isEn) "Fast · QUIC" else "Hızlı · QUIC"),
-        ConnectionMode.DOH_ONLY to (if (isEn) "DoH Only" else "Yalnızca DoH")
-    )
-    val desc = when (mode) {
-        ConnectionMode.HTTPS_TCP_443 -> if (isEn)
-            "Encrypts DNS & HTTP/HTTPS traffic over TCP 443. Works reliably on restricted Wi-Fi networks."
-        else
-            "DNS ve tarayıcı/uygulama trafiğini standart HTTPS (TCP 443) üzerinden şifreler. Kısıtlı ağlarla tam uyumludur."
-        ConnectionMode.FAST_QUIC -> if (isEn)
-            "Low-latency HTTP/3 QUIC transport. Automatically switches to TCP 443 if UDP is restricted."
-        else
-            "Düşük gecikmeli HTTP/3 QUIC protokolü. UDP kısıtlaması algılanırsa otomatik olarak TCP 443'e geçer."
-        ConnectionMode.DOH_ONLY -> if (isEn)
-            "Encrypts only DNS queries via RFC 8484 DoH. Keeps your real IP with zero tunnel overhead."
-        else
-            "Yalnızca DNS sorgularını şifreler. Gerçek IP adresini korur, oyunlarda ek gecikme oluşturmaz."
-    }
+    StickerCard(p = p, cornerRadius = 24.dp, tiltDeg = -0.6f) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (isEn) "Connection mode" else "Bağlantı modu",
+                    color = p.ink,
+                    fontFamily = MPlusRounded,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "どれにする？",
+                    color = p.sfx,
+                    fontFamily = YomogiFont,
+                    fontSize = 14.sp
+                )
+            }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = GlassSurface,
-        border = BorderStroke(1.dp, GlassBorder)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = if (isEn) "CONNECTION MODE" else "BAĞLANTI MODU",
-                color = TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp
+            val items = listOf(
+                Triple(ConnectionMode.HTTPS_TCP_443, "HTTPS", "TCP 443"),
+                Triple(ConnectionMode.FAST_QUIC, if (isEn) "Fast" else "Hızlı", "QUIC"),
+                Triple(ConnectionMode.DOH_ONLY, if (isEn) "Only" else "Sadece", "DoH")
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x4D000000))
-                    .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(10.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                options.forEach { (m, label) ->
-                    val selected = (m == mode)
-                    Box(
+                items.forEach { (m, title, tag) ->
+                    val active = mode == m
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) Color(0x2BFFFFFF) else Color.Transparent)
-                            .border(
-                                width = if (selected) 1.dp else 0.dp,
-                                color = if (selected) Color(0x38FFFFFF) else Color.Transparent,
-                                shape = RoundedCornerShape(7.dp)
-                            )
-                            .clickable { onSelectMode(m) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (active) p.modeActiveBg else p.modeIdleBg)
+                            .border(2.dp, p.ink, RoundedCornerShape(18.dp))
+                            .clickable { onSelectMode(m) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = label,
-                            color = if (selected) Color.White else TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = title,
+                            color = if (active) p.modeActiveFg else p.modeIdleFg,
+                            fontFamily = MPlusRounded,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = tag,
+                            color = if (active) p.modeActiveFg else p.muted,
+                            fontFamily = DmMonoFont,
+                            fontSize = 11.sp,
                             maxLines = 1
                         )
                     }
                 }
             }
 
-            Text(text = desc, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+            val desc = when (mode) {
+                ConnectionMode.HTTPS_TCP_443 -> if (isEn)
+                    "Encrypts DNS and HTTP/HTTPS traffic over TCP 443. Works smoothly even on restricted Wi-Fi."
+                else
+                    "DNS ve HTTP/HTTPS trafiğini TCP 443 üzerinden şifreler. Kısıtlı Wi-Fi ağlarında bile sorunsuz çalışır."
+                ConnectionMode.FAST_QUIC -> if (isEn)
+                    "UDP-based QUIC for lower latency. Great for gaming & streaming; auto-falls back to TCP 443 if blocked."
+                else
+                    "UDP tabanlı QUIC ile daha düşük gecikme. Oyun ve yayın için ideal; engellenirse otomatik TCP 443'e geçer."
+                ConnectionMode.DOH_ONLY -> if (isEn)
+                    "Encrypts DNS queries only while keeping all other traffic direct. Lightest option with zero VPN overhead."
+                else
+                    "Yalnızca DNS sorgularını şifreler, diğer trafik olduğu gibi kalır. En hafif seçenek."
+            }
+
+            Text(
+                text = desc,
+                color = p.descText,
+                fontFamily = MPlusRounded,
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp
+            )
         }
     }
 }
 
 @Composable
-private fun DnsControlCard(
+private fun KurumiDnsCard(
+    p: KurumiPalette,
     state: UiState,
     isEn: Boolean,
     queryDomain: String,
@@ -688,134 +1194,159 @@ private fun DnsControlCard(
     onBenchmarkAll: () -> Unit,
     onRunQuery: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = GlassSurface,
-        border = BorderStroke(1.dp, GlassBorder)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val active = state.activeProfile
+    val initial = when (active.id) {
+        "cloudflare" -> "C"
+        "google" -> "G"
+        "adguard" -> "A"
+        "opendns" -> "O"
+        "controld" -> "D"
+        else -> "★"
+    }
+
+    StickerCard(p = p, cornerRadius = 24.dp, tiltDeg = 0.5f) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (isEn) "DNS SERVER" else "DNS SUNUCUSU",
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp
+                    text = if (isEn) "DNS server" else "DNS sunucusu",
+                    color = p.ink,
+                    fontFamily = MPlusRounded,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
-                Text(
+                WavyLinkText(
                     text = if (state.benchmarking) {
-                        if (isEn) "Benchmarking..." else "Test ediliyor..."
+                        if (isEn) "Testing..." else "Ölçülüyor..."
+                    } else if (isEn) {
+                        "Test all"
                     } else {
-                        if (isEn) "Benchmark all" else "Tümünü hız testi yap"
+                        "Hepsini test et"
                     },
-                    color = AccentCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onBenchmarkAll() }
+                    color = p.sfx,
+                    onClick = onBenchmarkAll
                 )
             }
 
-            Surface(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onOpenDnsSheet() },
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0x17FFFFFF),
-                border = BorderStroke(1.dp, Color(0x26FFFFFF))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(p.insetBg)
+                    .border(2.dp, p.ink, RoundedCornerShape(20.dp))
+                    .clickable { onOpenDnsSheet() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(p.cocoa),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = state.activeProfile.name,
-                                color = TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (state.activeProfile.latencyMs > 0) {
-                                Text(
-                                    text = "${state.activeProfile.latencyMs} ms",
-                                    color = AccentGreenText,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${state.activeProfile.primaryIp} · ${state.activeProfile.secondaryIp} · DoH",
-                            color = TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        )
-                    }
                     Text(
-                        text = if (isEn) "Change" else "Değiştir",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        text = initial,
+                        color = Color.White,
+                        fontFamily = MPlusRounded,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = active.name,
+                        color = p.ink,
+                        fontFamily = MPlusRounded,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${active.primaryIp} · ${active.secondaryIp} · DoH",
+                        color = p.muted,
+                        fontFamily = DmMonoFont,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (isEn) "Change" else "Değiştir",
+                    tint = p.ink,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = queryDomain,
-                    onValueChange = onQueryDomainChange,
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    placeholder = {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(p.inputBg)
+                        .border(2.dp, p.ink, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (queryDomain.isEmpty()) {
                         Text(
-                            text = if (isEn) "e.g. https://cloudflare.com" else "Örn: https://cloudflare.com",
-                            color = TextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
+                            text = if (isEn) "e.g. cloudflare.com" else "örn. cloudflare.com",
+                            color = p.muted,
+                            fontFamily = DmMonoFont,
+                            fontSize = 13.5.sp,
+                            maxLines = 1
                         )
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = Color(0x28FFFFFF),
-                        focusedContainerColor = Color(0x4D000000),
-                        unfocusedContainerColor = Color(0x4D000000)
+                    }
+                    BasicTextField(
+                        value = queryDomain,
+                        onValueChange = onQueryDomainChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = p.ink,
+                            fontFamily = DmMonoFont,
+                            fontSize = 13.5.sp
+                        ),
+                        cursorBrush = SolidColor(p.sakura),
+                        modifier = Modifier.fillMaxWidth()
                     )
-                )
+                }
 
-                Button(
-                    onClick = onRunQuery,
-                    enabled = !state.dohQueryRunning,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x22FFFFFF),
-                        contentColor = TextPrimary
-                    )
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(p.pillBg)
+                        .clickable(enabled = !state.dohQueryRunning) { onRunQuery() }
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (isEn) "Query" else "Sorgula",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = p.pillFg,
+                        fontFamily = MPlusRounded,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
@@ -823,9 +1354,72 @@ private fun DnsControlCard(
             if (state.dohQueryResult.isNotEmpty()) {
                 Text(
                     text = state.dohQueryResult,
-                    color = if (state.dohQuerySuccess) AccentGreenText else TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp
+                    color = if (state.dohQuerySuccess) p.sfx else p.blush,
+                    fontFamily = DmMonoFont,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBannerCard(
+    p: KurumiPalette,
+    state: UiState,
+    isEn: Boolean,
+    onUpdate: () -> Unit
+) {
+    StickerCard(p = p, cornerRadius = 20.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = (if (isEn) "Update available: " else "Yeni sürüm: ") + state.updateInfo.latestVersion,
+                    color = p.ink,
+                    fontFamily = MPlusRounded,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (state.updateDownloading) {
+                    Text(
+                        text = if (isEn) "Downloading... ${state.updateProgress}%" else "İndiriliyor... %${state.updateProgress}",
+                        color = p.sfx,
+                        fontFamily = DmMonoFont,
+                        fontSize = 11.sp
+                    )
+                } else if (state.updateError.isNotEmpty()) {
+                    Text(
+                        text = state.updateError,
+                        color = p.blush,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(p.sakura)
+                    .border(2.dp, p.ink, RoundedCornerShape(999.dp))
+                    .clickable(enabled = !state.updateDownloading) { onUpdate() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = if (state.updateDownloading) "${state.updateProgress}%"
+                    else if (isEn) "Update" else "Güncelle",
+                    color = Color(0xFF1B1A1F),
+                    fontFamily = MPlusRounded,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
@@ -834,15 +1428,16 @@ private fun DnsControlCard(
 
 @Composable
 private fun DnsPickerSheetContent(
+    p: KurumiPalette,
     state: UiState,
     isEn: Boolean,
     onBenchmark: () -> Unit,
     onSelectProfile: (Int) -> Unit,
     onSaveCustom: (String, String, String) -> Unit
 ) {
-    var cIp1 by remember(state.customIp1) { mutableStateOf(state.customIp1) }
-    var cIp2 by remember(state.customIp2) { mutableStateOf(state.customIp2) }
-    var cDoh by remember(state.customDohUrl) { mutableStateOf(state.customDohUrl) }
+    var ip1 by remember(state.customIp1) { mutableStateOf(state.customIp1) }
+    var ip2 by remember(state.customIp2) { mutableStateOf(state.customIp2) }
+    var doh by remember(state.customDohUrl) { mutableStateOf(state.customDohUrl) }
 
     Column(
         modifier = Modifier
@@ -858,55 +1453,71 @@ private fun DnsPickerSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (isEn) "Select Encrypted DNS" else "Şifreli DNS Sunucusu Seç",
-                color = TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
+                text = if (isEn) "Select Encrypted DNS" else "Şifreli DNS Seç",
+                color = p.ink,
+                fontFamily = MPlusRounded,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold
             )
-            TextButton(onClick = onBenchmark) {
-                Text(
-                    text = if (state.benchmarking) "..." else (if (isEn) "Benchmark" else "Hız testi"),
-                    color = AccentCyan,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            WavyLinkText(
+                text = if (state.benchmarking) {
+                    if (isEn) "Testing..." else "Ölçülüyor..."
+                } else if (isEn) "Test all" else "Hepsini test et",
+                color = p.sfx,
+                onClick = onBenchmark
+            )
         }
 
         state.profiles.forEachIndexed { idx, prof ->
-            val sel = (idx == state.selectedProfileIndex)
+            val selected = idx == state.selectedProfileIndex
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onSelectProfile(idx) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (sel) Color(0x284CC2FF) else Color(0x12FFFFFF),
-                border = BorderStroke(1.dp, if (sel) AccentCyan else Color(0x22FFFFFF))
+                shape = RoundedCornerShape(16.dp),
+                color = if (selected) p.modeActiveBg else p.insetBg,
+                border = BorderStroke(2.dp, p.ink)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(prof.name, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = prof.name,
+                                color = if (selected) p.modeActiveFg else p.ink,
+                                fontFamily = MPlusRounded,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (isEn) prof.badgeEn else prof.badgeTr,
+                                color = if (selected) p.modeActiveFg.copy(alpha = 0.78f) else p.sfx,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
-                            text = if (isEn) prof.badgeEn else prof.badgeTr,
-                            color = AccentCyan,
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = "${prof.primaryIp} · ${prof.dohUrl}",
-                            color = TextMuted,
-                            fontFamily = FontFamily.Monospace,
+                            text = "${prof.primaryIp} · ${prof.secondaryIp} · ${prof.dohUrl}",
+                            color = if (selected) p.modeActiveFg.copy(alpha = 0.72f) else p.muted,
+                            fontFamily = DmMonoFont,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (prof.latencyMs != -1) {
+
+                    if (prof.latencyMs > 0) {
+                        val fastest = idx == state.fastestProfileIndex
                         Text(
-                            text = if (prof.latencyMs > 0) "${prof.latencyMs} ms" else "—",
-                            color = if (prof.latencyMs > 0) AccentGreenText else TextMuted,
-                            fontFamily = FontFamily.Monospace,
+                            text = if (fastest) "★ ${prof.latencyMs}ms" else "${prof.latencyMs}ms",
+                            color = if (selected) p.modeActiveFg else if (fastest) p.sfx else p.muted,
+                            fontFamily = DmMonoFont,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -915,115 +1526,79 @@ private fun DnsPickerSheetContent(
             }
         }
 
-        HorizontalDivider(color = Color(0x1AFFFFFF))
+        HorizontalDivider(color = p.ink.copy(alpha = 0.16f))
+
+        Text(
+            text = if (isEn) "Custom DoH Settings" else "Özel DoH Ayarları",
+            color = p.muted,
+            fontFamily = MPlusRounded,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = p.ink,
+            unfocusedBorderColor = p.muted,
+            focusedTextColor = p.ink,
+            unfocusedTextColor = p.ink
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-                value = cIp1,
-                onValueChange = { cIp1 = it },
-                modifier = Modifier.weight(1f),
+                value = ip1,
+                onValueChange = { ip1 = it },
                 singleLine = true,
-                label = { Text("IP 1", fontSize = 11.sp) }
+                label = { Text("IP 1", fontSize = 11.sp) },
+                textStyle = TextStyle(fontFamily = DmMonoFont, fontSize = 12.sp),
+                colors = fieldColors,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
-                value = cIp2,
-                onValueChange = { cIp2 = it },
-                modifier = Modifier.weight(1f),
+                value = ip2,
+                onValueChange = { ip2 = it },
                 singleLine = true,
-                label = { Text("IP 2", fontSize = 11.sp) }
+                label = { Text("IP 2", fontSize = 11.sp) },
+                textStyle = TextStyle(fontFamily = DmMonoFont, fontSize = 12.sp),
+                colors = fieldColors,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
             )
         }
+
         OutlinedTextField(
-            value = cDoh,
-            onValueChange = { cDoh = it },
-            modifier = Modifier.fillMaxWidth(),
+            value = doh,
+            onValueChange = { doh = it },
             singleLine = true,
-            label = { Text("DoH URL", fontSize = 11.sp) }
+            label = { Text("DoH URL", fontSize = 11.sp) },
+            textStyle = TextStyle(fontFamily = DmMonoFont, fontSize = 12.sp),
+            colors = fieldColors,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
         )
+
         Button(
-            onClick = { onSaveCustom(cIp1, cIp2, cDoh) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = AccentDarkText)
+            onClick = { onSaveCustom(ip1, ip2, doh) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(999.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = p.sakura, contentColor = Color(0xFF1B1A1F)),
+            border = BorderStroke(2.dp, p.ink)
         ) {
             Text(
                 text = if (isEn) "Save custom DNS" else "Özel DNS kaydet",
-                fontWeight = FontWeight.SemiBold
+                fontFamily = MPlusRounded,
+                fontWeight = FontWeight.ExtraBold
             )
         }
-        Spacer(modifier = Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun UpdateBannerCard(
-    state: UiState,
-    isEn: Boolean,
-    onUpdate: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0x264CC2FF),
-        border = BorderStroke(1.dp, AccentCyan)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = (if (isEn) "Update available: " else "Yeni sürüm: ") + state.updateInfo.latestVersion,
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (state.updateDownloading) {
-                        Text(
-                            text = if (isEn) "Downloading... ${state.updateProgress}%" else "İndiriliyor... %${state.updateProgress}",
-                            color = AccentCyan,
-                            fontSize = 11.sp
-                        )
-                    } else if (state.updateError.isNotEmpty()) {
-                        Text(
-                            text = state.updateError,
-                            color = AccentAmber,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Button(
-                    onClick = onUpdate,
-                    enabled = !state.updateDownloading,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AccentCyan,
-                        contentColor = AccentDarkText
-                    )
-                ) {
-                    Text(
-                        text = if (state.updateDownloading) {
-                            "${state.updateProgress}%"
-                        } else if (isEn) {
-                            "Update"
-                        } else {
-                            "Güncelle"
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
 @Composable
 private fun ChangelogSheetContent(
+    p: KurumiPalette,
     state: UiState,
     isEn: Boolean,
     onRefresh: () -> Unit,
@@ -1043,26 +1618,23 @@ private fun ChangelogSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (isEn) "Changelog" else "Değişiklik Günlüğü",
-                color = TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
+                text = if (isEn) "Changelog" else "Yenilikler",
+                color = p.ink,
+                fontFamily = MPlusRounded,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold
             )
             IconButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = AccentCyan)
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = p.ink)
             }
         }
 
         if (state.updateInfo.updateAvailable) {
-            UpdateBannerCard(
-                state = state,
-                isEn = isEn,
-                onUpdate = onUpdate
-            )
+            UpdateBannerCard(p = p, state = state, isEn = isEn, onUpdate = onUpdate)
         }
 
         if (state.changelogError.isNotEmpty()) {
-            Text(state.changelogError, color = AccentAmber, fontSize = 12.sp)
+            Text(state.changelogError, color = p.blush, fontSize = 12.sp)
         }
 
         LazyColumn(
@@ -1076,9 +1648,9 @@ private fun ChangelogSheetContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { if (item.url.isNotEmpty()) onOpenUrl(item.url) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0x10FFFFFF),
-                    border = BorderStroke(1.dp, Color(0x1AFFFFFF))
+                    shape = RoundedCornerShape(14.dp),
+                    color = p.insetBg,
+                    border = BorderStroke(1.5.dp, p.ink.copy(alpha = 0.25f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
@@ -1087,27 +1659,63 @@ private fun ChangelogSheetContent(
                         ) {
                             Text(
                                 text = item.sha,
-                                color = AccentCyan,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp
+                                color = p.sfx,
+                                fontFamily = DmMonoFont,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = item.date,
-                                color = TextMuted,
-                                fontFamily = FontFamily.Monospace,
+                                color = p.muted,
+                                fontFamily = DmMonoFont,
                                 fontSize = 11.sp
                             )
                         }
                         Text(
                             text = item.title,
-                            color = TextPrimary,
+                            color = p.ink,
+                            fontFamily = MPlusRounded,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
+    }
+}
+
+private suspend fun runBenchmark() {
+    val cur = YuYuDnsRepository.state.value
+    if (cur.benchmarking) return
+    YuYuDnsRepository.updateState { it.copy(benchmarking = true) }
+    val updated = YuYuDnsRepository.dohClient.benchmarkProfiles(cur.profiles)
+    var fastestIdx = -1
+    var bestMs = Int.MAX_VALUE
+    updated.forEachIndexed { idx, prof ->
+        if (prof.latencyMs in 1 until bestMs) {
+            bestMs = prof.latencyMs
+            fastestIdx = idx
+        }
+    }
+    YuYuDnsRepository.updateState {
+        it.copy(
+            benchmarking = false,
+            profiles = updated,
+            fastestProfileIndex = fastestIdx
+        )
+    }
+}
+
+private suspend fun loadChangelog() {
+    YuYuDnsRepository.updateState { it.copy(changelogLoading = true, changelogError = "") }
+    val res = YuYuDnsRepository.dohClient.fetchGitHubChangelog()
+    res.onSuccess { commits ->
+        YuYuDnsRepository.updateState { it.copy(changelogLoading = false, changelog = commits) }
+    }.onFailure { err ->
+        YuYuDnsRepository.updateState {
+            it.copy(changelogLoading = false, changelogError = err.message ?: "Error")
+        }
     }
 }

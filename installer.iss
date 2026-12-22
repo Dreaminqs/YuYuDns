@@ -1,6 +1,6 @@
 ; YuYuDNS Professional Inno Setup Script
 #define MyAppName "YuYuDNS"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppPublisher "YuYuDev"
 #define MyAppExeName "YuYuDNS.exe"
 
