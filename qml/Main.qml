@@ -99,25 +99,24 @@ ApplicationWindow {
     }
 
     component StickerCard: Rectangle {
-        id: stkOuter
-        default property alias innerContent: stkInner.data
+        id: stkCard
         property int cardRadius: 22
         property real tilt: 0
 
-        radius: cardRadius + 4
-        color: Theme.cardHalo
+        radius: cardRadius
+        color: Theme.cardBg
         border.width: 2
-        border.color: Theme.cardOuterBorder
+        border.color: Theme.cardInnerBorder
         rotation: tilt
 
         Rectangle {
-            id: stkInner
+            z: -1
             anchors.fill: parent
-            anchors.margins: Theme.darkMode ? 4 : 5
-            radius: stkOuter.cardRadius
-            color: Theme.cardBg
+            anchors.margins: Theme.darkMode ? -4 : -5
+            radius: stkCard.cardRadius + 4
+            color: Theme.cardHalo
             border.width: 2
-            border.color: Theme.cardInnerBorder
+            border.color: Theme.cardOuterBorder
         }
     }
 
@@ -904,7 +903,7 @@ ApplicationWindow {
                                 color: Theme.sfx
                                 font.family: Theme.handwrittenFont
                                 font.pixelSize: 13
-                                anchors.baseline: parent.children[0].baseline
+                                anchors.verticalCenter: parent.verticalCenter
                             }
                         }
 
