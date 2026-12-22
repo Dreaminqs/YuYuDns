@@ -936,7 +936,7 @@ ApplicationWindow {
                                         text: I18n.t(modelData.labelKey)
                                         color: segPill.active ? Theme.modeActiveFg : Theme.modeIdleFg
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 12.5
+                                        font.pixelSize: 13
                                         font.weight: Font.ExtraBold
                                     }
 
@@ -956,7 +956,7 @@ ApplicationWindow {
                             text: window.modeDescription()
                             color: Theme.descText
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12.5
+                            font.pixelSize: 13
                             lineHeight: 1.4
                             wrapMode: Text.WordWrap
                         }
@@ -1035,7 +1035,7 @@ ApplicationWindow {
                                             text: window.currentProfile().name
                                             color: Theme.ink
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: 14.5
+                                            font.pixelSize: 15
                                             font.weight: Font.ExtraBold
                                         }
                                         Rectangle {
@@ -1051,7 +1051,7 @@ ApplicationWindow {
                                                 text: window.currentProfile().latencyMs + " ms"
                                                 color: "#1B1A1F"
                                                 font.family: Theme.monoFont
-                                                font.pixelSize: 10.5
+                                                font.pixelSize: 11
                                                 font.weight: Font.Bold
                                             }
                                         }
@@ -1060,7 +1060,7 @@ ApplicationWindow {
                                         text: window.currentProfile().primaryIp + " · " + window.currentProfile().secondaryIp + " · DoH"
                                         color: Theme.muted
                                         font.family: Theme.monoFont
-                                        font.pixelSize: 11.5
+                                        font.pixelSize: 12
                                     }
                                 }
 
@@ -1124,7 +1124,7 @@ ApplicationWindow {
                                     text: I18n.t("domainPlaceholder")
                                     color: Theme.muted
                                     font.family: Theme.monoFont
-                                    font.pixelSize: 12.5
+                                    font.pixelSize: 13
                                     elide: Text.ElideRight
                                 }
 
@@ -1137,7 +1137,7 @@ ApplicationWindow {
                                     text: ""
                                     color: Theme.ink
                                     font.family: Theme.monoFont
-                                    font.pixelSize: 12.5
+                                    font.pixelSize: 13
                                     selectByMouse: true
                                     onAccepted: dnsEngine.testDohDomain(dohInput.text)
                                 }
@@ -1157,7 +1157,7 @@ ApplicationWindow {
                             text: dnsEngine.dohTestResult
                             color: dnsEngine.dohTestLatencyMs > 0 ? Theme.sfx : Theme.blush
                             font.family: Theme.monoFont
-                            font.pixelSize: 11.5
+                            font.pixelSize: 12
                             elide: Text.ElideRight
                         }
                     }
@@ -1191,7 +1191,7 @@ ApplicationWindow {
                                        ? (dnsEngine.systemActionSuccess ? Theme.sfx : Theme.blush)
                                        : Theme.muted
                                 font.family: Theme.monoFont
-                                font.pixelSize: 11.5
+                                font.pixelSize: 12
                                 elide: Text.ElideRight
                                 Layout.maximumWidth: 320
                             }
@@ -1230,7 +1230,7 @@ ApplicationWindow {
                                     text: I18n.t("campusTitle")
                                     color: Theme.ink
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13.5
+                                    font.pixelSize: 14
                                     font.weight: Font.ExtraBold
                                 }
 
@@ -1281,14 +1281,14 @@ ApplicationWindow {
                         text: "もぐもぐ"
                         color: Theme.sfx
                         font.family: Theme.handwrittenFont
-                        font.pixelSize: 13.5
+                        font.pixelSize: 14
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
                         text: "Proxy " + dnsEngine.localProxyEndpoint + " · DoH " + dnsEngine.localDohEndpoint
                         color: Theme.muted
                         font.family: Theme.monoFont
-                        font.pixelSize: 11.5
+                        font.pixelSize: 12
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
@@ -1300,7 +1300,7 @@ ApplicationWindow {
                     WavyLink {
                         id: changelogLink
                         anchors.centerIn: parent
-                        pixelSize: 12.5
+                        pixelSize: 13
                         text: I18n.t("changelogBtn")
                         onClicked: {
                             window.showChangelogModal = true;
@@ -1324,7 +1324,7 @@ ApplicationWindow {
                 KurumiButton {
                     ghost: true
                     implicitHeight: 34
-                    pixelSize: 12.5
+                    pixelSize: 13
                     text: I18n.t("toolsBtn")
                     onClicked: window.showToolsModal = true
                 }
@@ -1493,7 +1493,7 @@ ApplicationWindow {
                                             text: modelData.name
                                             color: sel ? Theme.modeActiveFg : Theme.ink
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: 13.5
+                                            font.pixelSize: 14
                                             font.weight: Font.ExtraBold
                                         }
                                         Text {
@@ -1677,7 +1677,7 @@ ApplicationWindow {
                         KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 12.5
+                            pixelSize: 13
                             text: I18n.t("closeBtn")
                             onClicked: window.showToolsModal = false
                         }
@@ -1687,7 +1687,7 @@ ApplicationWindow {
                         text: I18n.t("logoSection")
                         color: Theme.muted
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11.5
+                        font.pixelSize: 12
                         font.weight: Font.Bold
                     }
 
@@ -1737,7 +1737,7 @@ ApplicationWindow {
                         text: I18n.t("netToolsSection")
                         color: Theme.muted
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11.5
+                        font.pixelSize: 12
                         font.weight: Font.Bold
                     }
 
@@ -1747,19 +1747,19 @@ ApplicationWindow {
 
                         KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: I18n.t("flushDnsBtn")
                             onClicked: dnsEngine.flushDnsCache()
                         }
                         KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: I18n.t("resetProxyBtn")
                             onClicked: dnsEngine.emergencyResetProxy()
                         }
                         KurumiButton {
                             Layout.fillWidth: true
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: I18n.t("renewWarpBtn")
                             onClicked: dnsEngine.regenerateWarpIdentity()
                         }
@@ -1842,7 +1842,7 @@ ApplicationWindow {
 
                         KurumiButton {
                             implicitHeight: 32
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: updateManager.checking ? I18n.t("checkingUpdate") : I18n.t("checkUpdateBtn")
                             onClicked: updateManager.checkForUpdates(false)
                         }
@@ -1850,7 +1850,7 @@ ApplicationWindow {
                         KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: I18n.t("refreshBtn")
                             onClicked: updateManager.fetchChangelog(true)
                         }
@@ -1858,7 +1858,7 @@ ApplicationWindow {
                         KurumiButton {
                             ghost: true
                             implicitHeight: 32
-                            pixelSize: 11.5
+                            pixelSize: 12
                             text: I18n.t("closeBtn")
                             onClicked: window.showChangelogModal = false
                         }
@@ -1870,7 +1870,7 @@ ApplicationWindow {
                         height: 38
                         radius: 12
                         color: Theme.insetBg
-                        border.width: 1.5
+                        border.width: 2
                         border.color: updateManager.updateAvailable ? Theme.sakura : Theme.divider
 
                         RowLayout {
@@ -1934,7 +1934,7 @@ ApplicationWindow {
                             implicitHeight: commitCol.implicitHeight + 18
                             radius: 12
                             color: cMa.containsMouse ? Theme.hoverTint : Theme.insetBg
-                            border.width: 1.5
+                            border.width: 2
                             border.color: Theme.divider
 
                             Column {
@@ -2151,7 +2151,7 @@ ApplicationWindow {
                         text: I18n.t("closeModalTitle")
                         color: Theme.ink
                         font.family: Theme.fontFamily
-                        font.pixelSize: 14.5
+                        font.pixelSize: 15
                         font.weight: Font.ExtraBold
                     }
 
@@ -2160,7 +2160,7 @@ ApplicationWindow {
                         text: I18n.t("closeModalBody")
                         color: Theme.descText
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12.5
+                        font.pixelSize: 13
                         lineHeight: 1.35
                         wrapMode: Text.WordWrap
                     }
