@@ -19,7 +19,7 @@ QtObject {
 
             "connModeHeader": "BAĞLANTI MODU",
             "segFull": "Sistem Tüneli",
-            "segDpi": "DPI · 0ms",
+            "segDpi": "DPI",
             "segVg": "Ülke · VPN",
             "segHttps": "HTTPS · 443",
             "segQuic": "Hızlı · QUIC",
@@ -98,7 +98,7 @@ QtObject {
 
             "connModeHeader": "CONNECTION MODE",
             "segFull": "System Tunnel",
-            "segDpi": "DPI · 0ms",
+            "segDpi": "DPI",
             "segVg": "Country · VPN",
             "segHttps": "HTTPS · 443",
             "segQuic": "Fast · QUIC",

@@ -1132,7 +1132,7 @@ private fun KurumiModeCard(
             }
 
             val items = listOf(
-                Triple(ConnectionMode.BYEDPI, "DPI", "0 ms"),
+                Triple(ConnectionMode.BYEDPI, "DPI", if (isEn) "Direct" else "Doğrudan"),
                 Triple(ConnectionMode.HTTPS_TCP_443, "WARP", "TCP 443"),
                 Triple(ConnectionMode.VPN_GATE, if (isEn) "Country" else "Ülke", "VPN Gate"),
                 Triple(ConnectionMode.DOH_ONLY, if (isEn) "Only" else "Sadece", "DoH")

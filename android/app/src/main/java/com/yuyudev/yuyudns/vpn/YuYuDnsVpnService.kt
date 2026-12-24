@@ -135,8 +135,8 @@ class YuYuDnsVpnService : VpnService() {
                     }
                     YuYuDnsRepository.updateState {
                         it.copy(
-                            statusText = if (isEn) "Starting 0ms DPI bypass..."
-                            else "0 ms DPI aşma başlatılıyor..."
+                            statusText = if (isEn) "Starting DPI bypass..."
+                            else "DPI aşma başlatılıyor..."
                         )
                     }
                     val cfgDir = File(filesDir, "usque").apply { mkdirs() }
@@ -172,7 +172,7 @@ class YuYuDnsVpnService : VpnService() {
                     onConnectedSuccess(
                         gen = gen,
                         exitIp = trace.ip.ifEmpty { if (isEn) "Direct IP" else "Doğrudan IP" },
-                        coloCity = if (isEn) "Direct · 0ms DPI" else "Doğrudan · 0ms DPI",
+                        coloCity = if (isEn) "Direct · DPI" else "Doğrudan · DPI",
                         latencyMs = if (trace.latencyMs > 0) trace.latencyMs else 15
                     )
                     return@launch

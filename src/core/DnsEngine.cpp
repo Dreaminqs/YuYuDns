@@ -2675,8 +2675,8 @@ void DnsEngine::startByeDpiFlow() {
     m_connected = false;
     emit connectionStateChanged();
 
-    setStatus(trMsg("Yerel DPI Aşma Başlatılıyor (0 ms)...",
-                    "Starting Local DPI Bypass (0 ms)..."));
+    setStatus(trMsg("Yerel DPI Aşma Başlatılıyor...",
+                    "Starting Local DPI Bypass..."));
 
 #ifdef _WIN32
     // Apply selected clean DNS (1.1.1.1 / AdGuard / Google) on physical adapter so ISP DNS poisoning cannot break ByeDPI
@@ -2990,7 +2990,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
             const auto ipMatch = ipRe.match(body);
             m_exitIp = ipMatch.hasMatch() ? ipMatch.captured(1).trimmed() : trMsg("Doğrudan IP", "Direct IP");
             m_coloCode = "DPI";
-            m_coloCity = trMsg("Doğrudan · 0ms DPI", "Direct · 0ms DPI");
+            m_coloCity = trMsg("Doğrudan · DPI", "Direct · DPI");
             m_currentLatencyMs = qMax(1, static_cast<int>(elapsed));
             m_activeProtocolLabel = QString("ByeDPI • HTTP + DoH");
 
@@ -3010,8 +3010,8 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
             m_uptimeTimer->start();
             m_keepaliveTimer->start();
 
-            setStatus(trMsg("DPI Aşma Aktif • 0 ms · Doğrudan Bağlantı",
-                            "DPI Bypass Active • 0 ms · Direct Connection"));
+            setStatus(trMsg("DPI Aşma Aktif • Doğrudan Bağlantı",
+                            "DPI Bypass Active • Direct Connection"));
             emit connectionStateChanged();
             emit uptimeChanged();
             emit tunnelDetailsChanged();
