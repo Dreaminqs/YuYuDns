@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -638,6 +639,7 @@ class YuYuDnsVpnService : VpnService() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notif)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.drawable.yuyu_logo))
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
