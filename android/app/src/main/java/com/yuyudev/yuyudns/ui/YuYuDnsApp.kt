@@ -1176,9 +1176,9 @@ private fun KurumiModeCard(
 
             val desc = when (mode) {
                 ConnectionMode.BYEDPI -> if (isEn)
-                    "Driverless 0ms TLS-split DPI bypass + clean DNS across all apps. Skips WARP Istanbul, keeps full ISP speed."
+                    "Local TLS-split DPI bypass and encrypted DNS directly over your native connection with zero VPN overhead."
                 else
-                    "Sürücüsüz 0 ms TLS bölme + temiz DNS tüm uygulamalarda çalışır. İstanbul WARP'a bağlanmaz, kendi internet hızını korur."
+                    "Yerel TLS bölme ve şifreli DNS ile doğrudan kendi internet hızın üzerinden erişim sağlar. Ekstra ping eklemez."
                 ConnectionMode.HTTPS_TCP_443 -> if (isEn)
                     "Routes all apps (TCP/UDP) through WARP over TCP 443. Works smoothly even on restricted Wi-Fi."
                 else

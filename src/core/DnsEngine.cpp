@@ -2675,8 +2675,8 @@ void DnsEngine::startByeDpiFlow() {
     m_connected = false;
     emit connectionStateChanged();
 
-    setStatus(trMsg("Sürücüsüz DPI Aşma Başlatılıyor (0 ms · EAC/Vanguard Güvenli)...",
-                    "Starting Driverless DPI Bypass (0 ms · EAC/Vanguard Safe)..."));
+    setStatus(trMsg("Yerel DPI Aşma Başlatılıyor (0 ms)...",
+                    "Starting Local DPI Bypass (0 ms)..."));
 
 #ifdef _WIN32
     // Apply selected clean DNS (1.1.1.1 / AdGuard / Google) on physical adapter so ISP DNS poisoning cannot break ByeDPI
@@ -2992,7 +2992,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
             m_coloCode = "DPI";
             m_coloCity = trMsg("Doğrudan · 0ms DPI", "Direct · 0ms DPI");
             m_currentLatencyMs = qMax(1, static_cast<int>(elapsed));
-            m_activeProtocolLabel = QString("ByeDPI • HTTP+DoH • WinDivert Yok");
+            m_activeProtocolLabel = QString("ByeDPI • HTTP + DoH");
 
             // Keep m_dohNam DIRECT (no proxy) so resolveHostViaDoh never loops through our own bridge!
             m_dohNam->setProxy(QNetworkProxy::NoProxy);
@@ -3010,8 +3010,8 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
             m_uptimeTimer->start();
             m_keepaliveTimer->start();
 
-            setStatus(trMsg("DPI Aşma Aktif • 0 ms · Sürücüsüz (EAC/Vanguard Güvenli)",
-                            "DPI Bypass Active • 0 ms · Driverless (EAC/Vanguard Safe)"));
+            setStatus(trMsg("DPI Aşma Aktif • 0 ms · Doğrudan Bağlantı",
+                            "DPI Bypass Active • 0 ms · Direct Connection"));
             emit connectionStateChanged();
             emit uptimeChanged();
             emit tunnelDetailsChanged();
