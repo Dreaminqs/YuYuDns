@@ -2336,6 +2336,34 @@ void DnsEngine::startVpnGateTunnel() {
         setStatus(trMsg("Hata: openvpn.exe bulunamadı!", "Error: openvpn.exe not found!"));
         return;
     }
+
+    // Ensure a persistent WinTun adapter named "YuYuVPN" exists for OpenVPN 2.6
+    NET_LUID vpnLuid{};
+    if (ConvertInterfaceAliasToLuid(L"YuYuVPN", &vpnLuid) != NO_ERROR) {
+        const QString exeDir = QFileInfo(ovpnExe).absolutePath();
+        const QString tapctlExe = exeDir + "/tapctl.exe";
+        if (QFileInfo::exists(tapctlExe)) {
+            int rc = QProcess::execute(tapctlExe, {"create", "--hwid", "wintun", "--name", "YuYuVPN"});
+            if (rc != 0) {
+                // Stage signed wintun.sys driver via wintun.dll once on fresh Windows machines, then retry tapctl
+                const QString wintunPath = exeDir + "/wintun.dll";
+                HMODULE hWintun = LoadLibraryW(wintunPath.toStdWString().c_str());
+                if (hWintun) {
+                    using CreateFn = void *(WINAPI *)(LPCWSTR, LPCWSTR, const GUID *);
+                    using CloseFn = void (WINAPI *)(void *);
+                    auto createFn = reinterpret_cast<CreateFn>(GetProcAddress(hWintun, "WintunCreateAdapter"));
+                    auto closeFn = reinterpret_cast<CloseFn>(GetProcAddress(hWintun, "WintunCloseAdapter"));
+                    if (createFn && closeFn) {
+                        if (void *a = createFn(L"YuYuStage", L"YuYuDNS", nullptr)) {
+                            closeFn(a);
+                        }
+                    }
+                    FreeLibrary(hWintun);
+                }
+                QProcess::execute(tapctlExe, {"create", "--hwid", "wintun", "--name", "YuYuVPN"});
+            }
+        }
+    }
     if (m_vpnGateServers.isEmpty() || m_selectedVpnGateIndex < 0 || m_selectedVpnGateIndex >= m_vpnGateServers.size()) {
         setStatus(trMsg("Önce canlı ülke listesini yenileyip bir ülke seçin.",
                         "Refresh the live country list and select a server first."));
@@ -2351,6 +2379,7 @@ void DnsEngine::startVpnGateTunnel() {
     QString cfgText = srv.ovpnConfig;
     cfgText += "\n";
     cfgText += "windows-driver wintun\n";
+    cfgText += "dev-node YuYuVPN\n";
     cfgText += "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\n";
     cfgText += "data-ciphers-fallback AES-128-CBC\n";
     cfgText += "auth-nocache\n";

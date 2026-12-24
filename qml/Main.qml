@@ -1079,7 +1079,9 @@ ApplicationWindow {
                                                 }
 
                                                 Text {
-                                                    text: modelData.proto + " · " + modelData.speedMbps + " Mbps"
+                                                    text: modelData.proto
+                                                          + " · " + (modelData.pingMs > 0 ? (modelData.pingMs + " ms") : "— ms")
+                                                          + " · " + modelData.speedMbps + " Mbps"
                                                     color: modelData.isSelected ? Theme.modeActiveFg : Theme.muted
                                                     font.family: Theme.monoFont
                                                     font.pixelSize: 11

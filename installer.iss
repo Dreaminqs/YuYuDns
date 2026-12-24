@@ -39,6 +39,7 @@ Source: "build\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\usque.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\openvpn.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\tapctl.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs

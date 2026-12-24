@@ -1312,7 +1312,7 @@ private fun KurumiModeCard(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${srv.ip} · ${srv.proto} · ${"%.1f".format(srv.speedMbps)} Mbps",
+                                            text = "${srv.ip} · ${srv.proto} · ${if (srv.pingMs > 0) "${srv.pingMs} ms" else "— ms"} · ${"%.1f".format(srv.speedMbps)} Mbps",
                                             color = if (selected) p.modeActiveFg else p.muted,
                                             fontFamily = DmMonoFont,
                                             fontSize = 10.5.sp,
