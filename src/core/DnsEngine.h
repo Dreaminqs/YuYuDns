@@ -29,6 +29,7 @@ struct DnsProfile {
 struct VpnGateServer {
     QString hostName;
     QString ip;
+    int port{443};
     QString countryCode;
     QString countryName;
     int pingMs{-1};
@@ -221,7 +222,8 @@ private:
     QString usqueConfigPath() const;
     QString vpnGateCachePath() const;
     void parseVpnGateCsv(const QByteArray &raw);
-    void startVpnGateTunnel();
+    void probeVpnGatePings();
+    void startVpnGateTunnel(int retryDepth = 0);
     void stopOpenVpnProcess();
     void verifyVpnGateDirect(int session, int attempt);
     static QString mapCountryCodeToLabel(const QString &cc, const QString &fallback, const QString &lang);

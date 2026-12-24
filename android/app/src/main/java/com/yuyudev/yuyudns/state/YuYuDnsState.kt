@@ -8,11 +8,17 @@ import com.yuyudev.yuyudns.model.DefaultDnsProfiles
 import com.yuyudev.yuyudns.model.DnsProfile
 import com.yuyudev.yuyudns.model.ReleaseUpdateInfo
 import com.yuyudev.yuyudns.model.VpnGateServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Base64
 
 data class UiState(
@@ -228,6 +234,9 @@ object YuYuDnsRepository {
                         } else ""
                     )
                 }
+                if (parsed.isNotEmpty()) {
+                    probeVpnGatePings(parsed)
+                }
             },
             onFailure = { e ->
                 _state.update { st ->
@@ -259,7 +268,7 @@ object YuYuDnsRepository {
                     hostName = cols[0].trim(),
                     ip = cols[1].trim(),
                     score = cols[2].trim().toLongOrNull() ?: 0L,
-                    pingMs = cols[3].trim().toIntOrNull() ?: -1,
+                    pingMs = -1,
                     speedMbps = (cols[4].trim().toDoubleOrNull() ?: 0.0) / 1_000_000.0,
                     countryName = cols[5].trim(),
                     countryCode = cols[6].trim().uppercase().ifEmpty { "VP" },
@@ -283,6 +292,25 @@ object YuYuDnsRepository {
             if (balanced.size >= 40) break
         }
         return balanced
+    }
+
+    private suspend fun probeVpnGatePings(servers: List<VpnGateServer>) = coroutineScope {
+        val portRe = Regex("""(?im)^\s*remote\s+\S+\s+(\d+)""")
+        val measured = servers.map { srv ->
+            async(Dispatchers.IO) {
+                if (srv.proto != "TCP") return@async srv
+                val port = portRe.find(srv.ovpnConfig)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 443
+                val t0 = System.nanoTime()
+                val ms = runCatching {
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress(srv.ip, port), 1800)
+                    }
+                    ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                }.getOrDefault(-1)
+                srv.copy(pingMs = ms)
+            }
+        }.awaitAll()
+        _state.update { it.copy(vpnGateServers = measured) }
     }
 
     fun mapCountryCodeToLabel(cc: String, fallback: String, lang: String): String {

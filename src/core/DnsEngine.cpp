@@ -30,6 +30,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTcpSocket>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSettings>
@@ -2204,14 +2205,15 @@ void DnsEngine::parseVpnGateCsv(const QByteArray &raw) {
         s.hostName = QString::fromUtf8(cols[0]).trimmed();
         s.ip = QString::fromUtf8(cols[1]).trimmed();
         s.score = cols[2].trimmed().toLongLong();
-        bool pingOk = false;
-        const int pVal = cols[3].trimmed().toInt(&pingOk);
-        s.pingMs = pingOk ? pVal : -1;
+        s.pingMs = -1; // Measured directly from user's PC via TCP probe (CSV ping is from Japan)
         s.speedMbps = cols[4].trimmed().toDouble() / 1000000.0;
         s.countryName = QString::fromUtf8(cols[5]).trimmed();
         s.countryCode = QString::fromUtf8(cols[6]).trimmed().toUpper();
         if (s.countryCode.isEmpty()) s.countryCode = "VP";
         s.proto = ovpn.contains(QRegularExpression(R"((?im)^\s*proto\s+tcp)")) ? QStringLiteral("TCP") : QStringLiteral("UDP");
+        static const QRegularExpression remRe(R"((?im)^\s*remote\s+\S+\s+(\d+))");
+        const auto remMatch = remRe.match(ovpn);
+        s.port = remMatch.hasMatch() ? remMatch.captured(1).toInt() : 443;
         s.ovpnConfig = ovpn;
         parsed.push_back(s);
     }
@@ -2242,6 +2244,47 @@ void DnsEngine::parseVpnGateCsv(const QByteArray &raw) {
         m_selectedVpnGateIndex = 0;
     }
     emit vpnGateChanged();
+    probeVpnGatePings();
+}
+
+void DnsEngine::probeVpnGatePings() {
+    for (int i = 0; i < m_vpnGateServers.size(); ++i) {
+        const QString ip = m_vpnGateServers[i].ip;
+        const int port = m_vpnGateServers[i].port > 0 ? m_vpnGateServers[i].port : 443;
+        const QString hostKey = m_vpnGateServers[i].hostName;
+        if (m_vpnGateServers[i].proto != "TCP") continue;
+
+        auto *sock = new QTcpSocket(this);
+        auto timer = std::make_shared<QElapsedTimer>();
+        timer->start();
+
+        QTimer *to = new QTimer(sock);
+        to->setSingleShot(true);
+        connect(to, &QTimer::timeout, sock, [sock]() {
+            sock->abort();
+            sock->deleteLater();
+        });
+        to->start(1800);
+
+        connect(sock, &QTcpSocket::connected, this, [this, sock, to, timer, ip, hostKey]() {
+            to->stop();
+            const int ms = qMax(1, static_cast<int>(timer->elapsed()));
+            sock->abort();
+            sock->deleteLater();
+            for (auto &s : m_vpnGateServers) {
+                if (s.ip == ip && s.hostName == hostKey) {
+                    s.pingMs = ms;
+                    emit vpnGateChanged();
+                    break;
+                }
+            }
+        });
+        connect(sock, &QTcpSocket::errorOccurred, sock, [sock, to]() {
+            to->stop();
+            sock->deleteLater();
+        });
+        sock->connectToHost(ip, static_cast<quint16>(port));
+    }
 }
 
 void DnsEngine::refreshVpnGateServers() {
@@ -2324,7 +2367,7 @@ void DnsEngine::selectVpnGateServer(int index) {
     }
 }
 
-void DnsEngine::startVpnGateTunnel() {
+void DnsEngine::startVpnGateTunnel(int retryDepth) {
 #ifdef _WIN32
     if (!IsUserAnAdmin()) {
         setStatus(trMsg("Ülke VPN (VPN Gate) modu için YuYuDNS yönetici olarak çalıştırılmalıdır.",
@@ -2413,9 +2456,13 @@ void DnsEngine::startVpnGateTunnel() {
     proc->setWorkingDirectory(QFileInfo(ovpnExe).absolutePath());
     proc->setProcessChannelMode(QProcess::MergedChannels);
 
-    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, session, countryLabel]() {
+    auto authFailed = std::make_shared<bool>(false);
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, session, countryLabel, authFailed]() {
         const QString text = QString::fromUtf8(proc->readAllStandardOutput());
         if (proc != m_ovpnProc || session != m_sessionCounter) return;
+        if (text.contains("AUTH_FAILED", Qt::CaseInsensitive)) {
+            *authFailed = true;
+        }
         if (!m_verifying && !m_connected && text.contains("Initialization Sequence Completed", Qt::CaseInsensitive)) {
             m_verifying = true;
             flushWindowsDnsCacheFast();
@@ -2427,7 +2474,7 @@ void DnsEngine::startVpnGateTunnel() {
     });
 
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, session](int, QProcess::ExitStatus) {
+            [this, proc, session, authFailed, retryDepth, srvCc = srv.countryCode, countryLabel](int, QProcess::ExitStatus) {
         if (proc != m_ovpnProc) {
             proc->deleteLater();
             return;
@@ -2436,14 +2483,40 @@ void DnsEngine::startVpnGateTunnel() {
         proc->deleteLater();
         if (session != m_sessionCounter) return;
 
+        // Auto-failover to the next TCP server in the same country if this volunteer relay rejected auth (full)
+        if (!m_connected && *authFailed && retryDepth < 3) {
+            int nextIdx = -1;
+            for (int offset = 1; offset < m_vpnGateServers.size(); ++offset) {
+                const int cand = (m_selectedVpnGateIndex + offset) % m_vpnGateServers.size();
+                if (m_vpnGateServers[cand].countryCode == srvCc && m_vpnGateServers[cand].proto == "TCP") {
+                    nextIdx = cand;
+                    break;
+                }
+            }
+            if (nextIdx >= 0 && nextIdx != m_selectedVpnGateIndex) {
+                m_selectedVpnGateIndex = nextIdx;
+                emit vpnGateChanged();
+                setStatus(trMsg("%1 sunucusu dolu → sıradaki sunucu deneniyor (%2/3)...",
+                                "%1 relay full → trying next server (%2/3)...")
+                              .arg(countryLabel, QString::number(retryDepth + 2)));
+                QTimer::singleShot(250, this, [this, retryDepth]() {
+                    startVpnGateTunnel(retryDepth + 1);
+                });
+                return;
+            }
+        }
+
         m_connected = false;
         m_connecting = false;
         m_uptimeTimer->stop();
         m_keepaliveTimer->stop();
         flushWindowsDnsCacheFast();
         emit connectionStateChanged();
-        setStatus(trMsg("Ülke sunucusu yanıt vermedi — listeden başka bir sunucu deneyin.",
-                        "Country server disconnected — try another server from the list."));
+        setStatus(*authFailed
+                      ? trMsg("Bu sunucu şu an dolu (AUTH_FAILED) — listeden başka ülke/TCP sunucusu seçin.",
+                              "This relay is currently full (AUTH_FAILED) — pick another country/TCP server.")
+                      : trMsg("Ülke sunucusu yanıt vermedi — listeden başka bir TCP sunucusu deneyin.",
+                              "Country server disconnected — try another TCP server from the list."));
         QTimer::singleShot(200, this, &DnsEngine::refreshSystemAdapterInfo);
     });
 
