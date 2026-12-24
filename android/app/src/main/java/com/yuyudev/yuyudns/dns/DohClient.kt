@@ -173,7 +173,7 @@ class DohClient {
     suspend fun checkDirectTrace(): TraceResult = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.3")
+            .header("User-Agent", "YuYuDNS-Android/1.1.4")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -205,7 +205,7 @@ class DohClient {
             .build()
         val req = Request.Builder()
             .url("http://www.vpngate.net/api/iphone/")
-            .header("User-Agent", "YuYuDNS-Android/1.1.3")
+            .header("User-Agent", "YuYuDNS-Android/1.1.4")
             .get()
             .build()
         val sb = StringBuilder()
