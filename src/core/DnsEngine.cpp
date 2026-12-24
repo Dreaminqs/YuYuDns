@@ -172,6 +172,38 @@ static bool setDnsForGuid(const GUID &guid, const QString &commaSeparatedDns) {
     return SetInterfaceDnsSettings(guid, &settings) == NO_ERROR;
 }
 
+static void flushWindowsDnsCacheFast() {
+    using DnsFlushFn = BOOL(WINAPI *)();
+    HMODULE hDns = GetModuleHandleW(L"dnsapi.dll");
+    if (!hDns) hDns = LoadLibraryW(L"dnsapi.dll");
+    if (hDns) {
+        auto fn = reinterpret_cast<DnsFlushFn>(GetProcAddress(hDns, "DnsFlushResolverCache"));
+        if (fn) fn();
+    }
+}
+
+static bool hasPhysicalIpv6DefaultRoute() {
+    PMIB_IPFORWARD_TABLE2 pTable = nullptr;
+    if (GetIpForwardTable2(AF_INET6, &pTable) != NO_ERROR || !pTable) {
+        return false;
+    }
+    bool found = false;
+    for (ULONG i = 0; i < pTable->NumEntries; ++i) {
+        const MIB_IPFORWARD_ROW2 &row = pTable->Table[i];
+        if (row.DestinationPrefix.Prefix.si_family != AF_INET6) continue;
+        if (row.DestinationPrefix.PrefixLength != 0) continue;
+
+        wchar_t aliasBuf[NDIS_IF_MAX_STRING_SIZE + 1] = {};
+        if (ConvertInterfaceLuidToAlias(&row.InterfaceLuid, aliasBuf, NDIS_IF_MAX_STRING_SIZE + 1) == NO_ERROR) {
+            if (QString::fromWCharArray(aliasBuf).compare("YuYuDNS", Qt::CaseInsensitive) == 0) continue;
+        }
+        found = true;
+        break;
+    }
+    FreeMibTable(pTable);
+    return found;
+}
+
 static void applyWinInetPerConnectionProxy(bool enable, const QString &proxyServer, const QString &proxyBypass, DWORD restoreFlags = PROXY_TYPE_DIRECT) {
     std::wstring wServer = proxyServer.toStdWString();
     std::wstring wBypass = proxyBypass.toStdWString();
@@ -905,14 +937,16 @@ bool DnsEngine::configureNativeTunRoutesAndDns(const QString &endpointIp, const 
         return false;
     }
 
-    // Give WinTun interface priority metric = 1
+    // Give WinTun interface priority metric = 1 and match usque's 1280 MTU
     MIB_IPINTERFACE_ROW ifRow{};
     InitializeIpInterfaceEntry(&ifRow);
     ifRow.Family = AF_INET;
     ifRow.InterfaceLuid = tunLuid;
     if (GetIpInterfaceEntry(&ifRow) == NO_ERROR) {
+        ifRow.SitePrefixLength = 0;
         ifRow.UseAutomaticMetric = FALSE;
         ifRow.Metric = 1;
+        ifRow.NlMtu = 1280;
         SetIpInterfaceEntry(&ifRow);
     }
 
@@ -934,6 +968,55 @@ bool DnsEngine::configureNativeTunRoutesAndDns(const QString &endpointIp, const 
     addSplitRoute("0.0.0.0");
     addSplitRoute("128.0.0.0");
 
+    // Pin DNS resolver IPs (/32) directly onto WinTun so ISP UDP 53 hijacking cannot intercept them
+    auto pinDnsHostRoute = [&](const QString &ipStr) {
+        IN_ADDR addr{};
+        if (ipStr.isEmpty() || inet_pton(AF_INET, ipStr.toLatin1().constData(), &addr) != 1) return;
+        MIB_IPFORWARD_ROW2 r{};
+        InitializeIpForwardEntry(&r);
+        r.InterfaceLuid = tunLuid;
+        r.DestinationPrefix.Prefix.si_family = AF_INET;
+        r.DestinationPrefix.Prefix.Ipv4.sin_addr = addr;
+        r.DestinationPrefix.PrefixLength = 32;
+        r.NextHop.si_family = AF_INET;
+        r.NextHop.Ipv4.sin_addr.S_un.S_addr = 0;
+        r.Metric = 1;
+        r.Protocol = MIB_IPPROTO_NETMGMT;
+        DeleteIpForwardEntry2(&r);
+        CreateIpForwardEntry2(&r);
+    };
+    pinDnsHostRoute(dns1);
+    if (!dns2.isEmpty() && dns2 != dns1) pinDnsHostRoute(dns2);
+
+    // Block IPv6 leaks whenever the host ISP provides an IPv6 default route
+    if (hasPhysicalIpv6DefaultRoute()) {
+        MIB_IPINTERFACE_ROW ifRow6{};
+        InitializeIpInterfaceEntry(&ifRow6);
+        ifRow6.Family = AF_INET6;
+        ifRow6.InterfaceLuid = tunLuid;
+        if (GetIpInterfaceEntry(&ifRow6) == NO_ERROR) {
+            ifRow6.UseAutomaticMetric = FALSE;
+            ifRow6.Metric = 1;
+            ifRow6.NlMtu = 1280;
+            SetIpInterfaceEntry(&ifRow6);
+        }
+        auto addSplitRoute6 = [&](const char *prefixIp6) {
+            MIB_IPFORWARD_ROW2 r{};
+            InitializeIpForwardEntry(&r);
+            r.InterfaceLuid = tunLuid;
+            r.DestinationPrefix.Prefix.si_family = AF_INET6;
+            inet_pton(AF_INET6, prefixIp6, &r.DestinationPrefix.Prefix.Ipv6.sin6_addr);
+            r.DestinationPrefix.PrefixLength = 1;
+            r.NextHop.si_family = AF_INET6;
+            r.Metric = 1;
+            r.Protocol = MIB_IPPROTO_NETMGMT;
+            DeleteIpForwardEntry2(&r);
+            CreateIpForwardEntry2(&r);
+        };
+        addSplitRoute6("::");
+        addSplitRoute6("8000::");
+    }
+
     const QString dnsPair = dns2.isEmpty() ? dns1 : (dns1 + "," + dns2);
 
     GUID tunGuid{};
@@ -949,6 +1032,7 @@ bool DnsEngine::configureNativeTunRoutesAndDns(const QString &endpointIp, const 
         }
     }
 
+    flushWindowsDnsCacheFast();
     return true;
 #else
     Q_UNUSED(endpointIp); Q_UNUSED(dns1); Q_UNUSED(dns2);
@@ -984,6 +1068,7 @@ void DnsEngine::teardownNativeTunRoutesAndDns() {
     QSettings appCfg("YuYuDev", "YuYuDNS");
     appCfg.setValue("TunBackup/dirty", false);
     appCfg.sync();
+    flushWindowsDnsCacheFast();
 #endif
 }
 
@@ -1033,6 +1118,9 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
             m_pingNam->setProxy(QNetworkProxy::NoProxy);
             m_pingNam->clearConnectionCache();
             m_dnsCache.clear();
+#ifdef _WIN32
+            flushWindowsDnsCacheFast();
+#endif
 
             m_connecting = false;
             m_connected = true;

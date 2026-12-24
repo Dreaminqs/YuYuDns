@@ -50,10 +50,11 @@ class DohClient {
     @Volatile
     private var proxyClient: OkHttpClient? = null
 
-    fun setLocalProxyPort(port: Int?) {
+    fun setLocalProxyPort(port: Int?, useSocks: Boolean = true) {
         proxyClient = if (port != null && port > 0) {
+            val type = if (useSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP
             directClient.newBuilder()
-                .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+                .proxy(Proxy(type, InetSocketAddress("127.0.0.1", port)))
                 .build()
         } else {
             null
@@ -169,10 +170,11 @@ class DohClient {
 
     data class TraceResult(val warpOn: Boolean, val ip: String, val colo: String, val latencyMs: Int)
 
-    suspend fun checkCloudflareTrace(viaProxyPort: Int? = null): TraceResult = withContext(Dispatchers.IO) {
+    suspend fun checkCloudflareTrace(viaProxyPort: Int? = null, useSocks: Boolean = true): TraceResult = withContext(Dispatchers.IO) {
         val client = if (viaProxyPort != null) {
+            val type = if (useSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP
             directClient.newBuilder()
-                .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", viaProxyPort)))
+                .proxy(Proxy(type, InetSocketAddress("127.0.0.1", viaProxyPort)))
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
                 .build()

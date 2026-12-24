@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -17,6 +16,7 @@ import com.yuyudev.yuyudns.R
 import com.yuyudev.yuyudns.dns.DnsWire
 import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
+import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,7 +117,7 @@ class YuYuDnsVpnService : VpnService() {
             try {
                 if (mode == ConnectionMode.DOH_ONLY) {
                     YuYuDnsRepository.dohClient.setLocalProxyPort(null)
-                    openTunInterface(enableHttpProxy = false)
+                    openDohOnlyTunInterface()
                     val ms = YuYuDnsRepository.dohClient.measurePing()
                     if (gen != sessionGen.get()) return@launch
                     onConnectedSuccess(
@@ -129,12 +129,11 @@ class YuYuDnsVpnService : VpnService() {
                     return@launch
                 }
 
-                // Modes HTTPS_TCP_443 and FAST_QUIC use bundled libusque.so (Cloudflare WARP MASQUE)
+                // Modes HTTPS_TCP_443 and FAST_QUIC use bundled libusque.so (SOCKS5 TCP+UDP) + hev-socks5-tunnel (full-system TUN)
                 val usqueBin = File(applicationInfo.nativeLibraryDir, "libusque.so")
                 if (!usqueBin.exists() || !usqueBin.canExecute()) {
-                    // Graceful fallback to encrypted DoH shield if native tunnel binary is unavailable on this ABI
                     YuYuDnsRepository.dohClient.setLocalProxyPort(null)
-                    openTunInterface(enableHttpProxy = false)
+                    openDohOnlyTunInterface()
                     val ms = YuYuDnsRepository.dohClient.measurePing()
                     if (gen != sessionGen.get()) return@launch
                     onConnectedSuccess(
@@ -182,8 +181,8 @@ class YuYuDnsVpnService : VpnService() {
                     return@launch
                 }
 
-                YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT)
-                openTunInterface(enableHttpProxy = true)
+                YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT, useSocks = true)
+                openFullSystemTunInterface(cfgDir, profile.primaryIp, profile.secondaryIp)
                 onConnectedSuccess(
                     gen = gen,
                     exitIp = trace.ip,
@@ -210,7 +209,7 @@ class YuYuDnsVpnService : VpnService() {
         val args = mutableListOf(
             usqueBin.absolutePath,
             "-c", cfgFile.absolutePath,
-            "http-proxy",
+            "socks",
             "-b", "127.0.0.1",
             "-p", LOCAL_PROXY_PORT.toString()
         )
@@ -239,7 +238,7 @@ class YuYuDnsVpnService : VpnService() {
             if (gen != sessionGen.get() || !proc.isAlive) {
                 return com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1)
             }
-            val res = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT)
+            val res = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT, useSocks = true)
             if (res.warpOn) return res
             if (!useHttp2 && attempt >= 1) return res
             delay(1300)
@@ -247,7 +246,61 @@ class YuYuDnsVpnService : VpnService() {
         return com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1)
     }
 
-    private fun openTunInterface(enableHttpProxy: Boolean) {
+    private fun openFullSystemTunInterface(cfgDir: File, primaryDns: String, secondaryDns: String) {
+        val dns1 = primaryDns.trim().ifBlank { "1.1.1.1" }
+        val dns2 = secondaryDns.trim()
+
+        val builder = Builder()
+            .setSession("YuYuDNS")
+            .setMtu(1280)
+            .addAddress(TUN_CLIENT_IP, 30)
+            .addRoute("0.0.0.0", 0)
+            .addAddress("fd00:202::1", 128)
+            .addRoute("::", 0)
+            .addDnsServer(dns1)
+
+        if (dns2.isNotBlank() && dns2 != dns1) {
+            builder.addDnsServer(dns2)
+        }
+
+        // Exclude YuYuDNS (and libusque.so child process) so MASQUE traffic never loops into TUN
+        runCatching { builder.addDisallowedApplication(packageName) }
+
+        val fd = builder.establish() ?: throw IllegalStateException("VPN permission not granted")
+        tunFd = fd
+
+        val tproxyCfg = File(cfgDir, "tproxy.yml")
+        tproxyCfg.writeText(
+            """
+            tunnel:
+              mtu: 1280
+              ipv4: $TUN_CLIENT_IP
+              ipv6: 'fd00:202::1'
+
+            socks5:
+              port: $LOCAL_PROXY_PORT
+              address: 127.0.0.1
+              udp: 'udp'
+
+            misc:
+              task-stack-size: 81920
+              tcp-buffer-size: 65536
+              connect-timeout: 10000
+              tcp-read-write-timeout: 300000
+              udp-read-write-timeout: 60000
+              log-level: warn
+            """.trimIndent() + "\n"
+        )
+
+        val started = TProxyService.TProxyStartService(tproxyCfg.absolutePath, fd.fd)
+        if (!started) {
+            runCatching { fd.close() }
+            tunFd = null
+            throw IllegalStateException("Failed to start full-system TUN bridge")
+        }
+    }
+
+    private fun openDohOnlyTunInterface() {
         val builder = Builder()
             .setSession("YuYuDNS")
             .setMtu(1500)
@@ -257,10 +310,6 @@ class YuYuDnsVpnService : VpnService() {
             .setBlocking(true)
 
         runCatching { builder.addDisallowedApplication(packageName) }
-
-        if (enableHttpProxy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", LOCAL_PROXY_PORT))
-        }
 
         val fd = builder.establish() ?: throw IllegalStateException("VPN permission not granted")
         tunFd = fd
@@ -365,6 +414,11 @@ class YuYuDnsVpnService : VpnService() {
         uptimeJob?.cancel(); uptimeJob = null
         keepaliveJob?.cancel(); keepaliveJob = null
         tunReaderJob?.cancel(); tunReaderJob = null
+        runCatching {
+            if (TProxyService.TProxyIsRunning()) {
+                TProxyService.TProxyStopService()
+            }
+        }
         runCatching { tunFd?.close() }
         tunFd = null
         killUsque()
