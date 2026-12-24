@@ -16,7 +16,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-CloseApplicationsFilter=YuYuDNS.exe,usque.exe,openvpn.exe,*.dll
+CloseApplicationsFilter=YuYuDNS.exe,usque.exe,openvpn.exe,ciadpi.exe,*.dll
 OutputDir=setup_output
 OutputBaseFilename=YuYuDNS_Setup
 SetupIconFile=assets\app.ico
@@ -40,6 +40,7 @@ Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\usque.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\openvpn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\tapctl.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\ciadpi.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -70,6 +71,7 @@ begin
   Exec('taskkill.exe', '/f /im YuYuDNS.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/f /im usque.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/f /im openvpn.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/f /im ciadpi.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   RegWriteDWordValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyEnable', 0);
   Sleep(400);
 end;

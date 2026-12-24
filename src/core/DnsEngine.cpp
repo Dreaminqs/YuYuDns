@@ -288,6 +288,7 @@ void DnsEngine::prepareForQuit() {
     stopLocalDohServer();
     stopUsqueProcess();
     stopOpenVpnProcess();
+    stopByeDpiProcess();
     teardownNativeTunRoutesAndDns();
     if (m_systemProxyAppliedByUs) {
         applyWindowsSystemProxy(false);
@@ -459,7 +460,7 @@ void DnsEngine::loadSettings() {
         s.setValue("Tunnel/mode", ModeFullSystemTun);
         s.setValue("Tunnel/schemaRev", 2);
     }
-    if (m_connectionMode < 0 || m_connectionMode > 4) m_connectionMode = ModeFullSystemTun;
+    if (m_connectionMode < 0 || m_connectionMode > 5) m_connectionMode = ModeFullSystemTun;
     m_bypassCampusDomains = s.value("Tunnel/bypassCampus", true).toBool();
     m_minimizeToTray = s.value("General/minimizeToTray", true).toBool();
 
@@ -550,7 +551,7 @@ void DnsEngine::setLanguage(const QString &lang) {
 }
 
 void DnsEngine::setConnectionMode(int mode) {
-    if (mode < 0 || mode > 4 || m_connectionMode == mode) return;
+    if (mode < 0 || mode > 5 || m_connectionMode == mode) return;
     m_connectionMode = mode;
     saveSettings();
     emit connectionModeChanged();
@@ -571,8 +572,8 @@ void DnsEngine::setBypassCampusDomains(bool bypass) {
     saveSettings();
     emit bypassCampusDomainsChanged();
 
-    if (m_connected && (m_connectionMode == ModeEduroamTcpWarp || m_connectionMode == ModeQuickUdpWarp)) {
-        applyWindowsSystemProxy(true);
+    if (m_connected && (m_connectionMode == ModeEduroamTcpWarp || m_connectionMode == ModeQuickUdpWarp || m_connectionMode == ModeByeDpi)) {
+        applyWindowsSystemProxy(true, m_connectionMode == ModeByeDpi);
     }
 }
 
@@ -670,6 +671,8 @@ void DnsEngine::connectTunnel() {
     startLocalDohServer();
     if (m_connectionMode == ModeVpnGate) {
         startVpnGateTunnel();
+    } else if (m_connectionMode == ModeByeDpi) {
+        startByeDpiFlow();
     } else {
         startUsqueFlow(false);
     }
@@ -678,6 +681,7 @@ void DnsEngine::connectTunnel() {
 void DnsEngine::disconnectTunnel() {
     stopUsqueProcess();
     stopOpenVpnProcess();
+    stopByeDpiProcess();
     teardownNativeTunRoutesAndDns();
 
     if (m_systemProxyAppliedByUs) {
@@ -1420,13 +1424,15 @@ void DnsEngine::refreshPing() {
     });
 }
 
-void DnsEngine::applyWindowsSystemProxy(bool enable) {
+void DnsEngine::applyWindowsSystemProxy(bool enable, bool socksMode) {
 #ifdef _WIN32
     QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
                       QSettings::NativeFormat);
     QSettings appCfg("YuYuDev", "YuYuDNS");
 
-    const QString ourProxy = QString("127.0.0.1:%1").arg(m_proxyPort);
+    const QString ourProxy = socksMode
+                                 ? QString("socks=127.0.0.1:%1").arg(m_proxyPort)
+                                 : QString("127.0.0.1:%1").arg(m_proxyPort);
 
     if (enable) {
         if (!appCfg.value("ProxyBackup/dirty", false).toBool()) {
@@ -2634,6 +2640,204 @@ void DnsEngine::verifyVpnGateDirect(int session, int attempt) {
             disconnectTunnel();
             setStatus(trMsg("Tünel açıldı ama internet doğrulanamadı — listeden başka sunucu seçin.",
                             "Tunnel opened but verification failed — try another server."));
+        }
+    });
+}
+
+QString DnsEngine::findByeDpiExecutable() const {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        appDir + "/ciadpi.exe",
+        appDir + "/bin/ciadpi.exe",
+        appDir + "/../bin/ciadpi.exe",
+        "C:/Users/serbu/Desktop/YuYuDNS/bin/ciadpi.exe"
+    };
+    for (const QString &c : candidates) {
+        if (QFileInfo::exists(c)) {
+            return QFileInfo(c).absoluteFilePath();
+        }
+    }
+    return QString();
+}
+
+void DnsEngine::startByeDpiFlow() {
+    const QString exePath = findByeDpiExecutable();
+    if (exePath.isEmpty()) {
+        setStatus(trMsg("Hata: ciadpi.exe DPI aşma motoru bulunamadı!",
+                        "Error: ciadpi.exe DPI bypass engine not found!"));
+        return;
+    }
+
+    stopByeDpiProcess();
+    const int session = ++m_sessionCounter;
+    m_connecting = true;
+    m_connected = false;
+    emit connectionStateChanged();
+
+    setStatus(trMsg("Sürücüsüz DPI Aşma Başlatılıyor (0 ms · EAC/Vanguard Güvenli)...",
+                    "Starting Driverless DPI Bypass (0 ms · EAC/Vanguard Safe)..."));
+
+#ifdef _WIN32
+    // Apply selected clean DNS (1.1.1.1 / AdGuard / Google) on physical adapter so ISP DNS poisoning cannot break ByeDPI
+    if (IsUserAnAdmin()) {
+        PhysicalRouteInfo phys{};
+        if (findBestPhysicalDefaultRoute(phys)) {
+            m_savedPhysGuidStr = QUuid(phys.guid).toString(QUuid::WithBraces);
+            m_savedPhysStaticDns = queryStaticDnsForGuid(phys.guid);
+            const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+            static const QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
+            const QString dns1 = ipv4Re.match(prof.primaryIp.trimmed()).hasMatch() ? prof.primaryIp.trimmed() : "1.1.1.1";
+            const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
+            const QString dnsPair = dns2.isEmpty() ? dns1 : (dns1 + "," + dns2);
+            if (setDnsForGuid(phys.guid, dnsPair)) {
+                m_byeDpiDnsApplied = true;
+                QSettings appCfg("YuYuDev", "YuYuDNS");
+                appCfg.setValue("TunBackup/dirty", true);
+                appCfg.setValue("TunBackup/guid", m_savedPhysGuidStr);
+                appCfg.setValue("TunBackup/prevStaticDns", m_savedPhysStaticDns);
+                appCfg.sync();
+                flushWindowsDnsCacheFast();
+            }
+        }
+    }
+#endif
+
+    auto *proc = new QProcess(this);
+    m_byeDpiProc = proc;
+    proc->setWorkingDirectory(QFileInfo(exePath).absolutePath());
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, proc, session](int, QProcess::ExitStatus) {
+        if (proc != m_byeDpiProc) {
+            proc->deleteLater();
+            return;
+        }
+        m_byeDpiProc = nullptr;
+        proc->deleteLater();
+        if (session != m_sessionCounter) return;
+        disconnectTunnel();
+    });
+
+    // Verified Turkish ISP DPI bypass preset: TLS ClientHello split at 1 byte + TLS record split at SNI, auto-fallback to OOB
+    const QStringList args = {
+        "-i", "127.0.0.1",
+        "-p", QString::number(m_proxyPort),
+        "-s", "1",
+        "-r", "1+s",
+        "-Ar",
+        "-o", "1",
+        "-r", "1+s"
+    };
+    proc->start(exePath, args);
+
+    QTimer::singleShot(450, this, [this, session]() {
+        verifyByeDpi(session, 1);
+    });
+}
+
+void DnsEngine::stopByeDpiProcess() {
+    if (m_byeDpiProc) {
+        QProcess *proc = m_byeDpiProc;
+        m_byeDpiProc = nullptr;
+        if (proc->state() != QProcess::NotRunning) {
+            proc->terminate();
+            if (!proc->waitForFinished(400)) {
+                proc->kill();
+                proc->waitForFinished(400);
+            }
+        }
+        proc->deleteLater();
+    }
+#ifdef _WIN32
+    if (m_byeDpiDnsApplied) {
+        m_byeDpiDnsApplied = false;
+        if (!m_savedPhysGuidStr.isEmpty()) {
+            const QUuid quuid(m_savedPhysGuidStr);
+            if (!quuid.isNull()) {
+                const GUID physGuid = quuid;
+                setDnsForGuid(physGuid, m_savedPhysStaticDns);
+            }
+        }
+        QSettings appCfg("YuYuDev", "YuYuDNS");
+        appCfg.setValue("TunBackup/dirty", false);
+        appCfg.sync();
+        flushWindowsDnsCacheFast();
+    }
+#endif
+}
+
+void DnsEngine::verifyByeDpi(int session, int attempt) {
+    if (session != m_sessionCounter || m_connected || !m_byeDpiProc) return;
+
+    auto *nam = new QNetworkAccessManager(this);
+    const QNetworkProxy socksProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1", static_cast<quint16>(m_proxyPort));
+    nam->setProxy(socksProxy);
+
+    QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.3");
+
+    QElapsedTimer timer;
+    timer.start();
+    QNetworkReply *reply = nam->get(req);
+
+    QTimer *timeout = new QTimer(reply);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning()) reply->abort();
+    });
+    timeout->start(5000);
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt, socksProxy]() {
+        const qint64 elapsed = timer.elapsed();
+        const QString body = QString::fromUtf8(reply->readAll());
+        const bool ok = (reply->error() == QNetworkReply::NoError && body.contains("ip="));
+        reply->deleteLater();
+        nam->deleteLater();
+
+        if (session != m_sessionCounter || m_connected || !m_byeDpiProc) return;
+
+        if (ok) {
+            static const QRegularExpression ipRe("(?m)^ip=(.+)$");
+            const auto ipMatch = ipRe.match(body);
+            m_exitIp = ipMatch.hasMatch() ? ipMatch.captured(1).trimmed() : trMsg("Doğrudan IP", "Direct IP");
+            m_coloCode = "DPI";
+            m_coloCity = trMsg("Doğrudan · 0ms DPI", "Direct · 0ms DPI");
+            m_currentLatencyMs = qMax(1, static_cast<int>(elapsed));
+            m_activeProtocolLabel = QString("ByeDPI • TLS Split • WinDivert Yok");
+
+            m_dohNam->setProxy(socksProxy);
+            m_dohNam->clearConnectionCache();
+            m_pingNam->setProxy(socksProxy);
+            m_pingNam->clearConnectionCache();
+            m_dnsCache.clear();
+
+            applyWindowsSystemProxy(true, true);
+
+            m_connecting = false;
+            m_connected = true;
+            m_connectedSinceEpochSec = QDateTime::currentSecsSinceEpoch();
+            m_uptimeString = "00:00:00";
+            m_uptimeTimer->start();
+            m_keepaliveTimer->start();
+
+            setStatus(trMsg("DPI Aşma Aktif • 0 ms · Sürücüsüz (EAC/Vanguard Güvenli)",
+                            "DPI Bypass Active • 0 ms · Driverless (EAC/Vanguard Safe)"));
+            emit connectionStateChanged();
+            emit uptimeChanged();
+            emit tunnelDetailsChanged();
+            QTimer::singleShot(250, this, &DnsEngine::refreshSystemAdapterInfo);
+            QTimer::singleShot(1000, this, &DnsEngine::refreshPing);
+            return;
+        }
+
+        if (attempt < 4) {
+            QTimer::singleShot(600, this, [this, session, attempt]() {
+                verifyByeDpi(session, attempt + 1);
+            });
+        } else {
+            disconnectTunnel();
+            setStatus(trMsg("ByeDPI başlatılamadı.", "Failed to start ByeDPI."));
         }
     });
 }

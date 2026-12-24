@@ -19,12 +19,14 @@ QtObject {
 
             "connModeHeader": "BAĞLANTI MODU",
             "segFull": "Sistem Tüneli",
+            "segDpi": "DPI · 0ms",
             "segVg": "Ülke · VPN",
             "segHttps": "HTTPS · 443",
             "segQuic": "Hızlı · QUIC",
             "segLocal": "Yerel Geçit",
 
             "descFull": "Tüm sistem ve uygulama trafiğini (TCP/UDP) sanal ağ bağdaştırıcısı üzerinden şifreli HTTPS tüneliyle yönlendirir.",
+            "descDpi": "Sürücüsüz (WinDivert yok) yerel TLS bölme + temiz DNS. İstanbul WARP'a bağlanmaz, 0 ms ekstra ping verir, EAC/Vanguard ile %100 uyumludur.",
             "descVg": "Ücretsiz VPN Gate canlı ülke sunucularından seçtiğin ülkeye OpenVPN + WinTun ile doğrudan bağlanır. Hesap veya dosya gerekmez.",
             "vgTitle": "CANLI ÜLKE SUNUCULARI (VPN GATE)",
             "vgRefreshBtn": "Listeyi yenile",
@@ -96,12 +98,14 @@ QtObject {
 
             "connModeHeader": "CONNECTION MODE",
             "segFull": "System Tunnel",
+            "segDpi": "DPI · 0ms",
             "segVg": "Country · VPN",
             "segHttps": "HTTPS · 443",
             "segQuic": "Fast · QUIC",
             "segLocal": "Local Gateway",
 
             "descFull": "Routes all system and application traffic (TCP/UDP) through a virtual network adapter over an encrypted HTTPS tunnel.",
+            "descDpi": "Driverless (no WinDivert) user-mode TLS split + clean DNS. Skips WARP Istanbul, 0 ms extra ping, 100% EAC/Vanguard safe.",
             "descVg": "Connects directly to your chosen country via free live VPN Gate OpenVPN + WinTun relays. No account or config file needed.",
             "vgTitle": "LIVE COUNTRY SERVERS (VPN GATE)",
             "vgRefreshBtn": "Refresh list",

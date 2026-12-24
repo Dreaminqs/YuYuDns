@@ -1132,9 +1132,9 @@ private fun KurumiModeCard(
             }
 
             val items = listOf(
-                Triple(ConnectionMode.HTTPS_TCP_443, "HTTPS", "TCP 443"),
+                Triple(ConnectionMode.BYEDPI, "DPI", "0 ms"),
+                Triple(ConnectionMode.HTTPS_TCP_443, "WARP", "TCP 443"),
                 Triple(ConnectionMode.VPN_GATE, if (isEn) "Country" else "Ülke", "VPN Gate"),
-                Triple(ConnectionMode.FAST_QUIC, if (isEn) "Fast" else "Hızlı", "QUIC"),
                 Triple(ConnectionMode.DOH_ONLY, if (isEn) "Only" else "Sadece", "DoH")
             )
 
@@ -1175,6 +1175,10 @@ private fun KurumiModeCard(
             }
 
             val desc = when (mode) {
+                ConnectionMode.BYEDPI -> if (isEn)
+                    "Driverless 0ms TLS-split DPI bypass + clean DNS across all apps. Skips WARP Istanbul, keeps full ISP speed."
+                else
+                    "Sürücüsüz 0 ms TLS bölme + temiz DNS tüm uygulamalarda çalışır. İstanbul WARP'a bağlanmaz, kendi internet hızını korur."
                 ConnectionMode.HTTPS_TCP_443 -> if (isEn)
                     "Routes all apps (TCP/UDP) through WARP over TCP 443. Works smoothly even on restricted Wi-Fi."
                 else

@@ -4,7 +4,8 @@ enum class ConnectionMode(val id: Int) {
     HTTPS_TCP_443(0), // WARP MASQUE HTTP/2 TCP 443 + Full-System TUN
     FAST_QUIC(1),     // WARP MASQUE HTTP/3 UDP 443 + auto-fallback to TCP 443
     DOH_ONLY(2),      // Pure local TUN Encrypted DoH (0% VPN overhead, keeps real IP for mobile games)
-    VPN_GATE(3);      // Free live VPN Gate OpenVPN relays (no account required)
+    VPN_GATE(3),      // Free live VPN Gate OpenVPN relays (no account required)
+    BYEDPI(4);        // Driverless 0ms TLS-split DPI bypass (ciadpi SOCKS5 + hev-socks5-tunnel full TUN)
 
     companion object {
         fun fromId(id: Int): ConnectionMode = entries.firstOrNull { it.id == id } ?: HTTPS_TCP_443

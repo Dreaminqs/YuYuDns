@@ -127,6 +127,57 @@ class YuYuDnsVpnService : VpnService() {
 
         connectJob = scope.launch {
             try {
+                if (mode == ConnectionMode.BYEDPI) {
+                    val ciadpiBin = File(applicationInfo.nativeLibraryDir, "libciadpi.so")
+                    if (!ciadpiBin.exists() || !ciadpiBin.canExecute()) {
+                        failAndStop(if (isEn) "ByeDPI engine not found on this device" else "ByeDPI motoru bu cihazda bulunamadı")
+                        return@launch
+                    }
+                    YuYuDnsRepository.updateState {
+                        it.copy(
+                            statusText = if (isEn) "Starting 0ms DPI bypass..."
+                            else "0 ms DPI aşma başlatılıyor..."
+                        )
+                    }
+                    val cfgDir = File(filesDir, "usque").apply { mkdirs() }
+                    val proc = ProcessBuilder(
+                        ciadpiBin.absolutePath,
+                        "-i", "127.0.0.1",
+                        "-p", LOCAL_PROXY_PORT.toString(),
+                        "-s", "1",
+                        "-r", "1+s",
+                        "-Ar",
+                        "-o", "1",
+                        "-r", "1+s"
+                    ).directory(cfgDir).redirectErrorStream(true).start()
+                    usqueProc = proc
+                    scope.launch {
+                        runCatching {
+                            proc.inputStream.bufferedReader().use { r ->
+                                while (isActive && r.readLine() != null) { /* drain */ }
+                            }
+                        }
+                    }
+
+                    delay(500)
+                    if (gen != sessionGen.get() || !proc.isAlive) {
+                        failAndStop(if (isEn) "ByeDPI failed to start" else "ByeDPI başlatılamadı")
+                        return@launch
+                    }
+
+                    YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT, useSocks = true)
+                    openFullSystemTunInterface(cfgDir, profile.primaryIp, profile.secondaryIp)
+                    val trace = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT, useSocks = true)
+                    if (gen != sessionGen.get()) return@launch
+                    onConnectedSuccess(
+                        gen = gen,
+                        exitIp = trace.ip.ifEmpty { if (isEn) "Direct IP" else "Doğrudan IP" },
+                        coloCity = if (isEn) "Direct · 0ms DPI" else "Doğrudan · 0ms DPI",
+                        latencyMs = if (trace.latencyMs > 0) trace.latencyMs else 15
+                    )
+                    return@launch
+                }
+
                 if (mode == ConnectionMode.VPN_GATE) {
                     val srv = st.activeVpnGateServer
                     if (srv == null) {

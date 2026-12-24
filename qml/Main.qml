@@ -57,6 +57,7 @@ ApplicationWindow {
     function modeDescription() {
         var m = dnsEngine.connectionMode;
         if (m === 3) return I18n.t("descFull");
+        if (m === 5) return I18n.t("descDpi");
         if (m === 4) return I18n.t("descVg");
         if (m === 0) return I18n.t("descHttps");
         if (m === 1) return I18n.t("descQuic");
@@ -914,11 +915,11 @@ ApplicationWindow {
 
                             Repeater {
                                 model: [
+                                    { modeVal: 5, labelKey: "segDpi" },
                                     { modeVal: 3, labelKey: "segFull" },
                                     { modeVal: 4, labelKey: "segVg" },
                                     { modeVal: 0, labelKey: "segHttps" },
-                                    { modeVal: 1, labelKey: "segQuic" },
-                                    { modeVal: 2, labelKey: "segLocal" }
+                                    { modeVal: 1, labelKey: "segQuic" }
                                 ]
 
                                 delegate: Rectangle {

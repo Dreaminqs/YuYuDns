@@ -97,7 +97,8 @@ public:
         ModeQuickUdpWarp   = 1, // WARP HTTP/3 over UDP 443 QUIC + Windows System Proxy
         ModeLocalDohOnly   = 2, // Local DoH (127.0.0.1:5353) + Local WARP Proxy (127.0.0.1:40808)
         ModeFullSystemTun  = 3, // Native WinTun Layer-3 Adapter + MASQUE HTTP/2 (TCP 443): Games + All Browsers + DNS
-        ModeVpnGate        = 4  // VPN Gate Free Community OpenVPN Relays (Live Country Picker)
+        ModeVpnGate        = 4, // VPN Gate Free Community OpenVPN Relays (Live Country Picker)
+        ModeByeDpi         = 5  // Driverless User-Mode DPI Bypass (ciadpi SOCKS5 + Clean DNS, 0ms, EAC/Vanguard safe)
     };
     Q_ENUM(ConnectionMode)
 
@@ -219,6 +220,11 @@ private:
 
     QString findUsqueExecutable() const;
     QString findOpenVpnExecutable() const;
+    QString findByeDpiExecutable() const;
+    void startByeDpiFlow();
+    void stopByeDpiProcess();
+    void verifyByeDpi(int session, int attempt);
+    void applyWindowsSystemProxy(bool enable, bool socksMode = false);
     QString usqueConfigPath() const;
     QString vpnGateCachePath() const;
     void parseVpnGateCsv(const QByteArray &raw);
@@ -237,7 +243,6 @@ private:
     void verifyTunDirect(int session, int attempt);
     void stopUsqueProcess();
 
-    void applyWindowsSystemProxy(bool enable);
     void notifyWinInetRefresh();
 
     void startLocalDohServer();
@@ -284,6 +289,8 @@ private:
     bool m_vpnGateLoading = false;
     QString m_vpnGateError;
     QProcess *m_ovpnProc = nullptr;
+    QProcess *m_byeDpiProc = nullptr;
+    bool m_byeDpiDnsApplied = false;
 
     QString m_customPrimaryIp = "1.1.1.1";
     QString m_customSecondaryIp = "1.0.0.1";
