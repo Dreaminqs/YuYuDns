@@ -633,8 +633,7 @@ QString DnsEngine::findUsqueExecutable() const {
     const QStringList candidates = {
         appDir + "/usque.exe",
         appDir + "/bin/usque.exe",
-        appDir + "/../bin/usque.exe",
-        "C:/Users/serbu/Desktop/YuYuDNS/bin/usque.exe"
+        appDir + "/../bin/usque.exe"
     };
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
@@ -2118,8 +2117,7 @@ QString DnsEngine::findOpenVpnExecutable() const {
     const QStringList candidates = {
         appDir + "/openvpn.exe",
         appDir + "/bin/openvpn.exe",
-        appDir + "/../bin/openvpn.exe",
-        "C:/Users/serbu/Desktop/YuYuDNS/bin/openvpn.exe"
+        appDir + "/../bin/openvpn.exe"
     };
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
@@ -2650,8 +2648,7 @@ QString DnsEngine::findByeDpiExecutable() const {
     const QStringList candidates = {
         appDir + "/ciadpi.exe",
         appDir + "/bin/ciadpi.exe",
-        appDir + "/../bin/ciadpi.exe",
-        "C:/Users/serbu/Desktop/YuYuDNS/bin/ciadpi.exe"
+        appDir + "/../bin/ciadpi.exe"
     };
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
