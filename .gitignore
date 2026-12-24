@@ -10,5 +10,6 @@ android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
+android/vpnLib/build/
 android/local.properties
 android/app/src/main/jniLibs/**/libusque.so

@@ -2,9 +2,6 @@ package com.yuyudev.yuyudns.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -264,25 +261,6 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
     var showChangelogSheet by remember { mutableStateOf(false) }
     var queryDomain by remember { mutableStateOf("") }
 
-    val wgFilePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        uris.forEach { uri ->
-            runCatching {
-                var displayName = "wireguard.conf"
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) displayName = c.getString(idx) ?: displayName
-                    }
-                }
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: return@runCatching
-                YuYuDnsRepository.importWgConfig(context, displayName, text)
-            }
-        }
-    }
-
     fun triggerUpdate() {
         val upd = state.updateInfo
         if (state.updateDownloading) return
@@ -408,32 +386,21 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     onSelectMode = { newMode ->
                         val wasActive = state.connected || state.connecting
                         YuYuDnsRepository.setConnectionMode(context, newMode)
+                        if (newMode == ConnectionMode.VPN_GATE && state.vpnGateServers.isEmpty()) {
+                            scope.launch { YuYuDnsRepository.refreshVpnGateServers(context) }
+                        }
                         if (wasActive) {
                             YuYuDnsVpnService.start(context)
                         }
                     },
-                    onImportWg = { wgFilePicker.launch(arrayOf("*/*")) },
-                    onSelectWg = { idx ->
+                    onRefreshVpnGate = {
+                        scope.launch { YuYuDnsRepository.refreshVpnGateServers(context) }
+                    },
+                    onSelectVpnGate = { idx ->
                         val wasActive = state.connected || state.connecting
-                        YuYuDnsRepository.selectWgProfile(context, idx)
+                        YuYuDnsRepository.selectVpnGateServer(context, idx)
                         if (wasActive) {
                             YuYuDnsVpnService.start(context)
-                        }
-                    },
-                    onDeleteWg = { idx ->
-                        val deletingActive = (state.connected || state.connecting)
-                            && state.connectionMode == ConnectionMode.WIREGUARD
-                            && state.selectedWgIndex == idx
-                        if (deletingActive) {
-                            YuYuDnsVpnService.stop(context)
-                        }
-                        YuYuDnsRepository.deleteWgProfile(context, idx)
-                    },
-                    onOpenProton = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com/downloads"))
-                            )
                         }
                     }
                 )
@@ -1134,10 +1101,8 @@ private fun KurumiModeCard(
     state: UiState,
     isEn: Boolean,
     onSelectMode: (ConnectionMode) -> Unit,
-    onImportWg: () -> Unit,
-    onSelectWg: (Int) -> Unit,
-    onDeleteWg: (Int) -> Unit,
-    onOpenProton: () -> Unit
+    onRefreshVpnGate: () -> Unit,
+    onSelectVpnGate: (Int) -> Unit
 ) {
     val mode = state.connectionMode
     StickerCard(p = p, cornerRadius = 24.dp, tiltDeg = -0.6f) {
@@ -1168,7 +1133,7 @@ private fun KurumiModeCard(
 
             val items = listOf(
                 Triple(ConnectionMode.HTTPS_TCP_443, "HTTPS", "TCP 443"),
-                Triple(ConnectionMode.WIREGUARD, "WireGuard", if (isEn) "Country" else "Ülke"),
+                Triple(ConnectionMode.VPN_GATE, if (isEn) "Country" else "Ülke", "VPN Gate"),
                 Triple(ConnectionMode.FAST_QUIC, if (isEn) "Fast" else "Hızlı", "QUIC"),
                 Triple(ConnectionMode.DOH_ONLY, if (isEn) "Only" else "Sadece", "DoH")
             )
@@ -1214,10 +1179,10 @@ private fun KurumiModeCard(
                     "Routes all apps (TCP/UDP) through WARP over TCP 443. Works smoothly even on restricted Wi-Fi."
                 else
                     "Tüm uygulama trafiğini (TCP/UDP) TCP 443 üzerinden WARP ile şifreler. Kısıtlı Wi-Fi ağlarıyla tam uyumludur."
-                ConnectionMode.WIREGUARD -> if (isEn)
-                    "Connects via your chosen WireGuard (.conf) country profile for foreign exit IP, Roblox & Discord."
+                ConnectionMode.VPN_GATE -> if (isEn)
+                    "Connects to free live VPN Gate country servers via OpenVPN. No account or config file needed."
                 else
-                    "Seçtiğin ülke profili (.conf) ile yurt dışı WireGuard tüneli kurar. Roblox ve Discord için İstanbul'u atlar."
+                    "Ücretsiz VPN Gate canlı ülke sunucularına OpenVPN ile doğrudan bağlanır. Hesap veya dosya gerekmez."
                 ConnectionMode.FAST_QUIC -> if (isEn)
                     "UDP-based QUIC for lower latency. Great for gaming & streaming; auto-falls back to TCP 443 if blocked."
                 else
@@ -1236,7 +1201,7 @@ private fun KurumiModeCard(
                 lineHeight = 20.sp
             )
 
-            if (mode == ConnectionMode.WIREGUARD) {
+            if (mode == ConnectionMode.VPN_GATE) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1247,7 +1212,7 @@ private fun KurumiModeCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (isEn) "COUNTRY PROFILES (.CONF)" else "ÜLKE PROFİLLERİ (.CONF)",
+                            text = if (isEn) "LIVE COUNTRY SERVERS" else "CANLI ÜLKE SUNUCULARI",
                             color = p.muted,
                             fontFamily = MPlusRounded,
                             fontSize = 11.sp,
@@ -1258,11 +1223,15 @@ private fun KurumiModeCard(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(p.sakura)
                                 .border(2.dp, p.ink, RoundedCornerShape(14.dp))
-                                .clickable { onImportWg() }
+                                .clickable(enabled = !state.vpnGateLoading) { onRefreshVpnGate() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (isEn) "+ Add .conf" else "+ .conf Ekle",
+                                text = if (state.vpnGateLoading) {
+                                    if (isEn) "Loading..." else "Yükleniyor..."
+                                } else {
+                                    if (isEn) "Refresh" else "Yenile"
+                                },
                                 color = Color(0xFF1B1A1F),
                                 fontFamily = MPlusRounded,
                                 fontSize = 12.sp,
@@ -1271,84 +1240,85 @@ private fun KurumiModeCard(
                         }
                     }
 
-                    if (state.wgProfiles.isEmpty()) {
+                    if (state.vpnGateError.isNotEmpty()) {
+                        Text(
+                            text = state.vpnGateError,
+                            color = Color(0xFFE05A6D),
+                            fontFamily = MPlusRounded,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    if (state.vpnGateServers.isEmpty() && !state.vpnGateLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.insetBg)
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isEn) "Tap Refresh to load live country servers." else "Canlı ülke sunucuları için Yenile'ye dokun.",
+                                color = p.muted,
+                                fontFamily = MPlusRounded,
+                                fontSize = 12.sp
+                            )
+                        }
+                    } else if (state.vpnGateServers.isNotEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(p.insetBg)
-                                .padding(12.dp),
+                                .height(200.dp)
+                                .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = if (isEn)
-                                    "No WireGuard profiles yet. Download free NL, RO, PL, US or JP .conf files from ProtonVPN Free and add them here:"
-                                else
-                                    "Henüz WireGuard profili yok. ProtonVPN Free'den ücretsiz Hollanda, Romanya, Polonya, ABD veya Japonya .conf dosyasını indirip buraya ekle:",
-                                color = p.descText,
-                                fontFamily = MPlusRounded,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp
-                            )
-                            WavyLinkText(
-                                text = if (isEn) "Get ProtonVPN Free (.conf)" else "ProtonVPN Free (.conf) İndir",
-                                color = p.sakura,
-                                fontSizeSp = 12.5f,
-                                onClick = onOpenProton
-                            )
-                        }
-                    } else {
-                        state.wgProfiles.forEachIndexed { idx, prof ->
-                            val selected = idx == state.selectedWgIndex
-                            val country = YuYuDnsRepository.mapCountryCodeToLabel(prof.countryCode, state.language)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) p.modeActiveBg else p.insetBg)
-                                    .border(if (selected) 2.dp else 1.dp, if (selected) p.ink else p.muted.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                    .clickable { onSelectWg(idx) }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
+                            state.vpnGateServers.forEachIndexed { idx, srv ->
+                                val selected = idx == state.selectedVpnGateIndex
+                                val country = YuYuDnsRepository.mapCountryCodeToLabel(srv.countryCode, srv.countryName, state.language)
+                                Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selected) p.ink else p.cardBg)
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) p.modeActiveBg else p.insetBg)
+                                        .border(if (selected) 2.dp else 1.dp, if (selected) p.ink else p.muted.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .clickable { onSelectVpnGate(idx) }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = prof.countryCode,
-                                        color = if (selected) p.cardBg else p.ink,
-                                        fontFamily = DmMonoFont,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Text(
-                                    text = "$country · ${prof.name}",
-                                    color = if (selected) p.modeActiveFg else p.ink,
-                                    fontFamily = MPlusRounded,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onDeleteWg(idx) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "×",
-                                        color = if (selected) p.modeActiveFg else p.muted,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (selected) p.ink else p.cardBg)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = srv.countryCode,
+                                            color = if (selected) p.cardBg else p.ink,
+                                            fontFamily = DmMonoFont,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = country,
+                                            color = if (selected) p.modeActiveFg else p.ink,
+                                            fontFamily = MPlusRounded,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${srv.ip} · ${srv.proto} · ${"%.1f".format(srv.speedMbps)} Mbps",
+                                            color = if (selected) p.modeActiveFg else p.muted,
+                                            fontFamily = DmMonoFont,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }

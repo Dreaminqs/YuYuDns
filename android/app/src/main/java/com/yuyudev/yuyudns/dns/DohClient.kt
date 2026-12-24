@@ -198,6 +198,43 @@ class DohClient {
         }
     }
 
+    suspend fun fetchVpnGateCsv(): Result<String> = withContext(Dispatchers.IO) {
+        val client = directClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        val req = Request.Builder()
+            .url("http://www.vpngate.net/api/iphone/")
+            .header("User-Agent", "YuYuDNS-Android/1.1.3")
+            .get()
+            .build()
+        val sb = StringBuilder()
+        var validRows = 0
+        try {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}"))
+                val reader = resp.body?.charStream()?.buffered()
+                    ?: return@withContext Result.failure(Exception("Empty server list"))
+                while (true) {
+                    val line = try {
+                        reader.readLine()
+                    } catch (_: Exception) {
+                        break
+                    } ?: break
+                    sb.append(line).append('\n')
+                    if (line.isNotEmpty() && !line.startsWith("*") && !line.startsWith("#")) {
+                        validRows++
+                        if (validRows >= 35) break
+                    }
+                }
+            }
+            if (validRows > 0) Result.success(sb.toString())
+            else Result.failure(Exception("Empty server list"))
+        } catch (e: Exception) {
+            if (validRows > 0) Result.success(sb.toString()) else Result.failure(e)
+        }
+    }
+
     suspend fun checkCloudflareTrace(viaProxyPort: Int? = null, useSocks: Boolean = true): TraceResult = withContext(Dispatchers.IO) {
         val client = if (viaProxyPort != null) {
             val type = if (useSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP

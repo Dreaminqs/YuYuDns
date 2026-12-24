@@ -22,7 +22,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
+#include <algorithm>
+#include <memory>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkDatagram>
@@ -240,7 +241,12 @@ DnsEngine::DnsEngine(QObject *parent)
     initProfiles();
     recoverDirtyNetworkIfNeeded();
     loadSettings();
-    loadWgProfiles();
+    {
+        QFile cacheFile(vpnGateCachePath());
+        if (cacheFile.open(QIODevice::ReadOnly)) {
+            parseVpnGateCsv(cacheFile.readAll());
+        }
+    }
 
     m_statusText = trMsg("Hazır • Kalkan Devre Dışı", "Ready • Shield Inactive");
     m_activeProtocolLabel = trMsg("Beklemede", "Standby");
@@ -280,7 +286,7 @@ DnsEngine::~DnsEngine() {
 void DnsEngine::prepareForQuit() {
     stopLocalDohServer();
     stopUsqueProcess();
-    stopWireGuardTunnel();
+    stopOpenVpnProcess();
     teardownNativeTunRoutesAndDns();
     if (m_systemProxyAppliedByUs) {
         applyWindowsSystemProxy(false);
@@ -347,25 +353,6 @@ void DnsEngine::emergencyRestoreSystemProxyStatic() {
         }
         appCfg.setValue("TunBackup/dirty", false);
         appCfg.sync();
-    }
-
-    if (appCfg.value("WgBackup/dirty", false).toBool()) {
-        const QString appDir = QCoreApplication::applicationDirPath();
-        const QStringList candidates = {
-            appDir + "/wireguard.exe",
-            appDir + "/bin/wireguard.exe",
-            appDir + "/../bin/wireguard.exe",
-            "C:/Users/serbu/Desktop/YuYuDNS/bin/wireguard.exe"
-        };
-        for (const QString &c : candidates) {
-            if (QFileInfo::exists(c)) {
-                QProcess::execute(c, {"/uninstalltunnelservice", "YuYuWG"});
-                break;
-            }
-        }
-        appCfg.setValue("WgBackup/dirty", false);
-        appCfg.sync();
-        flushWindowsDnsCacheFast();
     }
 #endif
 }
@@ -557,7 +544,7 @@ void DnsEngine::setLanguage(const QString &lang) {
         }
         emit languageChanged();
         emit dnsProfilesChanged();
-        emit wgProfilesChanged();
+        emit vpnGateChanged();
     }
 }
 
@@ -566,6 +553,10 @@ void DnsEngine::setConnectionMode(int mode) {
     m_connectionMode = mode;
     saveSettings();
     emit connectionModeChanged();
+
+    if (m_connectionMode == ModeVpnGate && m_vpnGateServers.isEmpty() && !m_vpnGateLoading) {
+        refreshVpnGateServers();
+    }
 
     if (m_connected) {
         disconnectTunnel();
@@ -676,8 +667,8 @@ void DnsEngine::connectTunnel() {
     if (m_connected || m_connecting) return;
 
     startLocalDohServer();
-    if (m_connectionMode == ModeWireGuard) {
-        startWireGuardTunnel();
+    if (m_connectionMode == ModeVpnGate) {
+        startVpnGateTunnel();
     } else {
         startUsqueFlow(false);
     }
@@ -685,7 +676,7 @@ void DnsEngine::connectTunnel() {
 
 void DnsEngine::disconnectTunnel() {
     stopUsqueProcess();
-    stopWireGuardTunnel();
+    stopOpenVpnProcess();
     teardownNativeTunRoutesAndDns();
 
     if (m_systemProxyAppliedByUs) {
@@ -2114,13 +2105,13 @@ QString DnsEngine::mapColoToCity(const QString &colo, const QString &lang) {
     return colo.isEmpty() ? (en ? "Cloudflare Edge" : "Cloudflare Uç Sunucu") : QString("Cloudflare (%1)").arg(colo);
 }
 
-QString DnsEngine::findWireGuardExecutable() const {
+QString DnsEngine::findOpenVpnExecutable() const {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
-        appDir + "/wireguard.exe",
-        appDir + "/bin/wireguard.exe",
-        appDir + "/../bin/wireguard.exe",
-        "C:/Users/serbu/Desktop/YuYuDNS/bin/wireguard.exe"
+        appDir + "/openvpn.exe",
+        appDir + "/bin/openvpn.exe",
+        appDir + "/../bin/openvpn.exe",
+        "C:/Users/serbu/Desktop/YuYuDNS/bin/openvpn.exe"
     };
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
@@ -2130,247 +2121,201 @@ QString DnsEngine::findWireGuardExecutable() const {
     return QString();
 }
 
-bool DnsEngine::isWireGuardAvailable() const {
-    return !findWireGuardExecutable().isEmpty();
-}
-
-QString DnsEngine::wgStorageDir() const {
+QString DnsEngine::vpnGateCachePath() const {
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     if (dir.isEmpty()) {
         dir = QDir::homePath() + "/AppData/Roaming/YuYuDev/YuYuDNS";
     }
-    dir += "/wireguard";
-    QDir().mkpath(dir + "/profiles");
-    return dir;
+    dir += "/vpngate";
+    QDir().mkpath(dir);
+    return QDir::toNativeSeparators(dir + "/servers.csv");
 }
 
-QString DnsEngine::detectCountryCode(const QString &nameHint, const QString &confContent) {
-    static const QStringList known = {
-        "NL", "RO", "PL", "US", "JP", "DE", "GB", "UK", "FR", "CH",
-        "SE", "NO", "CA", "SG", "AT", "BG", "GR", "IT", "ES", "FI",
-        "CZ", "HU", "TR", "KR", "AU", "BR", "UA", "DK", "BE", "IE"
-    };
-    QString scan = nameHint + "\n";
-    const QStringList lines = confContent.split('\n');
-    for (int i = 0; i < qMin(lines.size(), 12); ++i) {
-        if (lines[i].trimmed().startsWith('#')) scan += lines[i] + "\n";
-    }
-    const QString upper = scan.toUpper();
-    for (const QString &cc : known) {
-        const QRegularExpression re(QString(R"((^|[^A-Z])%1([^A-Z]|$))").arg(cc));
-        if (re.match(upper).hasMatch()) {
-            return (cc == "UK") ? QStringLiteral("GB") : cc;
-        }
-    }
-    return QStringLiteral("WG");
-}
-
-QString DnsEngine::mapCountryCodeToLabel(const QString &cc, const QString &lang) {
+QString DnsEngine::mapCountryCodeToLabel(const QString &cc, const QString &fallback, const QString &lang) {
     const bool en = (lang == "en");
     static const QMap<QString, QPair<QString, QString>> map = {
-        {"NL", {"Hollanda", "Netherlands"}},
-        {"RO", {"Romanya", "Romania"}},
-        {"PL", {"Polonya", "Poland"}},
-        {"US", {"ABD", "United States"}},
         {"JP", {"Japonya", "Japan"}},
+        {"KR", {"Güney Kore", "South Korea"}},
+        {"US", {"ABD", "United States"}},
+        {"TH", {"Tayland", "Thailand"}},
+        {"VN", {"Vietnam", "Vietnam"}},
+        {"RO", {"Romanya", "Romania"}},
         {"DE", {"Almanya", "Germany"}},
+        {"NL", {"Hollanda", "Netherlands"}},
         {"GB", {"İngiltere", "United Kingdom"}},
         {"FR", {"Fransa", "France"}},
-        {"CH", {"İsviçre", "Switzerland"}},
-        {"SE", {"İsveç", "Sweden"}},
-        {"NO", {"Norveç", "Norway"}},
+        {"PL", {"Polonya", "Poland"}},
+        {"RU", {"Rusya", "Russia"}},
         {"CA", {"Kanada", "Canada"}},
         {"SG", {"Singapur", "Singapore"}},
-        {"AT", {"Avusturya", "Austria"}},
-        {"BG", {"Bulgaristan", "Bulgaria"}},
-        {"GR", {"Yunanistan", "Greece"}},
+        {"TW", {"Tayvan", "Taiwan"}},
+        {"ID", {"Endonezya", "Indonesia"}},
+        {"IN", {"Hindistan", "India"}},
+        {"UA", {"Ukrayna", "Ukraine"}},
+        {"BR", {"Brezilya", "Brazil"}},
+        {"CH", {"İsviçre", "Switzerland"}},
+        {"SE", {"İsveç", "Sweden"}},
         {"IT", {"İtalya", "Italy"}},
         {"ES", {"İspanya", "Spain"}},
-        {"FI", {"Finlandiya", "Finland"}},
-        {"CZ", {"Çekya", "Czechia"}},
-        {"HU", {"Macaristan", "Hungary"}},
-        {"TR", {"Türkiye", "Turkey"}},
-        {"KR", {"Güney Kore", "South Korea"}},
-        {"AU", {"Avustralya", "Australia"}},
-        {"BR", {"Brezilya", "Brazil"}},
-        {"UA", {"Ukrayna", "Ukraine"}},
-        {"DK", {"Danimarka", "Denmark"}},
-        {"BE", {"Belçika", "Belgium"}},
-        {"IE", {"İrlanda", "Ireland"}}
+        {"AT", {"Avusturya", "Austria"}},
+        {"TR", {"Türkiye", "Turkey"}}
     };
     const QString key = cc.trimmed().toUpper();
     if (map.contains(key)) {
         return en ? map[key].second : map[key].first;
     }
-    return en ? QStringLiteral("WireGuard Server") : QStringLiteral("WireGuard Sunucu");
+    return !fallback.isEmpty() ? fallback : key;
 }
 
-void DnsEngine::loadWgProfiles() {
-    m_wgProfiles.clear();
-    const QString metaPath = wgStorageDir() + "/profiles.json";
-    QFile f(metaPath);
-    if (f.open(QIODevice::ReadOnly)) {
-        const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
-        for (const QJsonValue &v : arr) {
-            const QJsonObject o = v.toObject();
-            const QString fp = o.value("filePath").toString();
-            if (!fp.isEmpty() && QFileInfo::exists(fp)) {
-                WgProfile p;
-                p.id = o.value("id").toString();
-                p.name = o.value("name").toString();
-                p.countryCode = o.value("countryCode").toString("WG");
-                p.endpoint = o.value("endpoint").toString();
-                p.filePath = fp;
-                m_wgProfiles.push_back(p);
-            }
-        }
-    }
-    QSettings s("YuYuDev", "YuYuDNS");
-    m_selectedWgIndex = s.value("WireGuard/selectedIndex", 0).toInt();
-    if (m_wgProfiles.isEmpty()) {
-        m_selectedWgIndex = -1;
-    } else if (m_selectedWgIndex < 0 || m_selectedWgIndex >= m_wgProfiles.size()) {
-        m_selectedWgIndex = 0;
-    }
-}
-
-void DnsEngine::saveWgProfiles() {
-    QJsonArray arr;
-    for (const auto &p : m_wgProfiles) {
-        QJsonObject o;
-        o["id"] = p.id;
-        o["name"] = p.name;
-        o["countryCode"] = p.countryCode;
-        o["endpoint"] = p.endpoint;
-        o["filePath"] = p.filePath;
-        arr.append(o);
-    }
-    QFile f(wgStorageDir() + "/profiles.json");
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
-    }
-    QSettings s("YuYuDev", "YuYuDNS");
-    s.setValue("WireGuard/selectedIndex", m_selectedWgIndex);
-    s.sync();
-}
-
-QVariantList DnsEngine::wgProfiles() const {
+QVariantList DnsEngine::vpnGateServers() const {
     QVariantList list;
-    for (int i = 0; i < m_wgProfiles.size(); ++i) {
-        const auto &p = m_wgProfiles[i];
+    for (int i = 0; i < m_vpnGateServers.size(); ++i) {
+        const auto &s = m_vpnGateServers[i];
         QVariantMap m;
         m["index"] = i;
-        m["id"] = p.id;
-        m["name"] = p.name;
-        m["countryCode"] = p.countryCode;
-        m["countryName"] = mapCountryCodeToLabel(p.countryCode, m_language);
-        m["endpoint"] = p.endpoint;
-        m["isSelected"] = (i == m_selectedWgIndex);
+        m["hostName"] = s.hostName;
+        m["ip"] = s.ip;
+        m["countryCode"] = s.countryCode;
+        m["countryName"] = mapCountryCodeToLabel(s.countryCode, s.countryName, m_language);
+        m["pingMs"] = s.pingMs;
+        m["speedMbps"] = QString::number(s.speedMbps, 'f', 1);
+        m["proto"] = s.proto;
+        m["isSelected"] = (i == m_selectedVpnGateIndex);
         list.append(m);
     }
     return list;
 }
 
-QString DnsEngine::selectedWgName() const {
-    if (m_selectedWgIndex >= 0 && m_selectedWgIndex < m_wgProfiles.size()) {
-        const auto &p = m_wgProfiles[m_selectedWgIndex];
-        const QString country = mapCountryCodeToLabel(p.countryCode, m_language);
-        return (p.countryCode != "WG") ? QString("%1 • %2").arg(p.countryCode, country) : p.name;
+void DnsEngine::parseVpnGateCsv(const QByteArray &raw) {
+    QVector<VpnGateServer> parsed;
+    const QList<QByteArray> lines = raw.split('\n');
+    for (const QByteArray &rawLine : lines) {
+        const QByteArray line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith('*') || line.startsWith('#')) continue;
+        const QList<QByteArray> cols = line.split(',');
+        if (cols.size() < 15) continue;
+
+        const QByteArray b64 = cols[14].trimmed();
+        if (b64.isEmpty()) continue;
+        const QString ovpn = QString::fromUtf8(QByteArray::fromBase64(b64));
+        if (!ovpn.contains("remote ", Qt::CaseInsensitive)) continue;
+
+        VpnGateServer s;
+        s.hostName = QString::fromUtf8(cols[0]).trimmed();
+        s.ip = QString::fromUtf8(cols[1]).trimmed();
+        s.score = cols[2].trimmed().toLongLong();
+        bool pingOk = false;
+        const int pVal = cols[3].trimmed().toInt(&pingOk);
+        s.pingMs = pingOk ? pVal : -1;
+        s.speedMbps = cols[4].trimmed().toDouble() / 1000000.0;
+        s.countryName = QString::fromUtf8(cols[5]).trimmed();
+        s.countryCode = QString::fromUtf8(cols[6]).trimmed().toUpper();
+        if (s.countryCode.isEmpty()) s.countryCode = "VP";
+        s.proto = ovpn.contains(QRegularExpression(R"((?im)^\s*proto\s+tcp)")) ? QStringLiteral("TCP") : QStringLiteral("UDP");
+        s.ovpnConfig = ovpn;
+        parsed.push_back(s);
     }
-    return trMsg("Profil seçilmedi", "No profile selected");
+
+    // Prefer TCP (works on UDP-restricted networks), then highest score & speed
+    std::sort(parsed.begin(), parsed.end(), [](const VpnGateServer &a, const VpnGateServer &b) {
+        const bool aTcp = (a.proto == "TCP");
+        const bool bTcp = (b.proto == "TCP");
+        if (aTcp != bTcp) return aTcp > bTcp;
+        if (a.score != b.score) return a.score > b.score;
+        return a.speedMbps > b.speedMbps;
+    });
+
+    // Keep up to 4 best servers per country so every country stays visible
+    QHash<QString, int> perCountry;
+    QVector<VpnGateServer> balanced;
+    for (const auto &s : parsed) {
+        if (perCountry[s.countryCode] >= 4) continue;
+        perCountry[s.countryCode]++;
+        balanced.push_back(s);
+        if (balanced.size() >= 40) break;
+    }
+
+    m_vpnGateServers = balanced;
+    if (m_vpnGateServers.isEmpty()) {
+        m_selectedVpnGateIndex = -1;
+    } else if (m_selectedVpnGateIndex < 0 || m_selectedVpnGateIndex >= m_vpnGateServers.size()) {
+        m_selectedVpnGateIndex = 0;
+    }
+    emit vpnGateChanged();
 }
 
-void DnsEngine::importWireGuardConfigs() {
-#ifdef _WIN32
-    QVector<wchar_t> fileBuf(32768, 0);
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(OPENFILENAMEW);
-    ofn.hwndOwner = GetActiveWindow();
-    ofn.lpstrFilter = L"WireGuard Yapılandırması (*.conf)\0*.conf\0Tüm Dosyalar (*.*)\0*.*\0";
-    ofn.lpstrFile = fileBuf.data();
-    ofn.nMaxFile = static_cast<DWORD>(fileBuf.size());
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_NOCHANGEDIR;
+void DnsEngine::refreshVpnGateServers() {
+    if (m_vpnGateLoading) return;
 
-    if (!GetOpenFileNameW(&ofn)) return;
+    m_vpnGateLoading = true;
+    m_vpnGateError.clear();
+    emit vpnGateChanged();
 
-    QStringList selectedPaths;
-    const wchar_t *ptr = fileBuf.data();
-    const QString first = QString::fromWCharArray(ptr);
-    ptr += first.size() + 1;
-    if (*ptr == 0) {
-        selectedPaths << first;
-    } else {
-        while (*ptr != 0) {
-            const QString fname = QString::fromWCharArray(ptr);
-            selectedPaths << (first + "/" + fname);
-            ptr += fname.size() + 1;
+    auto *nam = new QNetworkAccessManager(this);
+    QNetworkRequest req(QUrl("http://www.vpngate.net/api/iphone/"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.3");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    QNetworkReply *reply = nam->get(req);
+    auto buf = std::make_shared<QByteArray>();
+
+    // Stream incrementally so countries appear in 3-5 seconds and partial data is NEVER discarded on timeout
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, buf]() {
+        buf->append(reply->readAll());
+        const int lastNl = buf->lastIndexOf('\n');
+        if (lastNl > 400) {
+            parseVpnGateCsv(buf->left(lastNl));
+            if (m_vpnGateServers.size() >= 28) {
+                reply->abort();
+            }
         }
-    }
+    });
 
-    int importedCount = 0;
-    const QString profDir = wgStorageDir() + "/profiles";
-    static const QRegularExpression epRe(R"((?im)^\s*Endpoint\s*=\s*([^\s#]+))");
+    QTimer *timeout = new QTimer(reply);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning()) reply->abort();
+    });
+    timeout->start(35000);
 
-    for (const QString &srcPath : selectedPaths) {
-        QFile inFile(srcPath);
-        if (!inFile.open(QIODevice::ReadOnly)) continue;
-        const QString content = QString::fromUtf8(inFile.readAll());
-        if (!content.contains("[Interface]", Qt::CaseInsensitive)
-            || !content.contains("PrivateKey", Qt::CaseInsensitive)
-            || !content.contains("[Peer]", Qt::CaseInsensitive)
-            || !content.contains("PublicKey", Qt::CaseInsensitive)) {
-            continue;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, buf]() {
+        buf->append(reply->readAll());
+        const QString errStr = reply->errorString();
+        const bool netOk = (reply->error() == QNetworkReply::NoError);
+        reply->deleteLater();
+        nam->deleteLater();
+
+        m_vpnGateLoading = false;
+        if (buf->size() > 200) {
+            parseVpnGateCsv(*buf);
+            if (!m_vpnGateServers.isEmpty()) {
+                QFile cf(vpnGateCachePath());
+                if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    cf.write(*buf);
+                }
+                m_vpnGateError.clear();
+                emit vpnGateChanged();
+                return;
+            }
         }
 
-        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const QString destPath = profDir + "/" + id + ".conf";
-        QFile outFile(destPath);
-        if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) continue;
-        outFile.write(content.toUtf8());
-        outFile.close();
-
-        const QString baseName = QFileInfo(srcPath).completeBaseName();
-        const QString cc = detectCountryCode(baseName, content);
-        const auto epMatch = epRe.match(content);
-        const QString ep = epMatch.hasMatch() ? epMatch.captured(1).trimmed() : QString();
-
-        WgProfile p;
-        p.id = id;
-        p.name = baseName;
-        p.countryCode = cc;
-        p.endpoint = ep;
-        p.filePath = destPath;
-        m_wgProfiles.push_back(p);
-        m_selectedWgIndex = m_wgProfiles.size() - 1;
-        ++importedCount;
-    }
-
-    if (importedCount > 0) {
-        saveWgProfiles();
-        emit wgProfilesChanged();
-        if (m_connectionMode != ModeWireGuard) {
-            m_connectionMode = ModeWireGuard;
-            saveSettings();
-            emit connectionModeChanged();
+        if (!netOk) {
+            m_vpnGateError = trMsg("VPN Gate listesi alınamadı: ", "Could not fetch VPN Gate list: ") + errStr;
+        } else if (m_vpnGateServers.isEmpty()) {
+            m_vpnGateError = trMsg("Sunucu listesi çözümlenemedi.", "Failed to parse server list.");
         }
-        setSystemFeedback(trMsg("%1 WireGuard ülke profili eklendi!",
-                                "%1 WireGuard country profile(s) imported!").arg(importedCount), true);
-    } else {
-        setSystemFeedback(trMsg("Geçerli bir WireGuard (.conf) dosyası bulunamadı.",
-                                "No valid WireGuard (.conf) file found."), false);
-    }
-#endif
+        emit vpnGateChanged();
+    });
 }
 
-void DnsEngine::selectWgProfile(int index) {
-    if (index < 0 || index >= m_wgProfiles.size()) return;
-    const bool modeChanged = (m_connectionMode != ModeWireGuard);
-    const bool idxChanged = (m_selectedWgIndex != index);
-    m_selectedWgIndex = index;
-    m_connectionMode = ModeWireGuard;
-    saveWgProfiles();
+void DnsEngine::selectVpnGateServer(int index) {
+    if (index < 0 || index >= m_vpnGateServers.size()) return;
+    const bool modeChanged = (m_connectionMode != ModeVpnGate);
+    const bool idxChanged = (m_selectedVpnGateIndex != index);
+    m_selectedVpnGateIndex = index;
+    m_connectionMode = ModeVpnGate;
     saveSettings();
-    if (idxChanged) emit wgProfilesChanged();
+    if (idxChanged) emit vpnGateChanged();
     if (modeChanged) emit connectionModeChanged();
 
     if (m_connected && (idxChanged || modeChanged)) {
@@ -2379,125 +2324,131 @@ void DnsEngine::selectWgProfile(int index) {
     }
 }
 
-void DnsEngine::deleteWgProfile(int index) {
-    if (index < 0 || index >= m_wgProfiles.size()) return;
-    if (m_connected && m_connectionMode == ModeWireGuard && m_selectedWgIndex == index) {
-        disconnectTunnel();
-    }
-    QFile::remove(m_wgProfiles[index].filePath);
-    m_wgProfiles.removeAt(index);
-    if (m_wgProfiles.isEmpty()) {
-        m_selectedWgIndex = -1;
-    } else if (m_selectedWgIndex >= m_wgProfiles.size()) {
-        m_selectedWgIndex = m_wgProfiles.size() - 1;
-    }
-    saveWgProfiles();
-    emit wgProfilesChanged();
-}
-
-void DnsEngine::startWireGuardTunnel() {
+void DnsEngine::startVpnGateTunnel() {
 #ifdef _WIN32
     if (!IsUserAnAdmin()) {
-        setStatus(trMsg("WireGuard modu için YuYuDNS yönetici olarak çalıştırılmalıdır.",
-                        "WireGuard mode requires running YuYuDNS as Administrator."));
+        setStatus(trMsg("Ülke VPN (VPN Gate) modu için YuYuDNS yönetici olarak çalıştırılmalıdır.",
+                        "Country VPN (VPN Gate) mode requires running YuYuDNS as Administrator."));
         return;
     }
-    const QString wgExe = findWireGuardExecutable();
-    if (wgExe.isEmpty()) {
-        setStatus(trMsg("Hata: wireguard.exe bulunamadı!", "Error: wireguard.exe not found!"));
+    const QString ovpnExe = findOpenVpnExecutable();
+    if (ovpnExe.isEmpty()) {
+        setStatus(trMsg("Hata: openvpn.exe bulunamadı!", "Error: openvpn.exe not found!"));
         return;
     }
-    if (m_selectedWgIndex < 0 || m_selectedWgIndex >= m_wgProfiles.size()) {
-        setStatus(trMsg("Önce bir WireGuard (.conf) ülke profili ekleyin.",
-                        "Import a WireGuard (.conf) country profile first."));
+    if (m_vpnGateServers.isEmpty() || m_selectedVpnGateIndex < 0 || m_selectedVpnGateIndex >= m_vpnGateServers.size()) {
+        setStatus(trMsg("Önce canlı ülke listesini yenileyip bir ülke seçin.",
+                        "Refresh the live country list and select a server first."));
+        refreshVpnGateServers();
         return;
     }
 
-    const WgProfile prof = m_wgProfiles[m_selectedWgIndex];
-    QFile src(prof.filePath);
-    if (!src.open(QIODevice::ReadOnly)) {
-        setStatus(trMsg("WireGuard profil dosyası okunamadı.", "Could not read WireGuard profile file."));
-        return;
-    }
-    QString confText = QString::fromUtf8(src.readAll());
-    src.close();
+    const VpnGateServer srv = m_vpnGateServers[m_selectedVpnGateIndex];
+    const DnsProfile &dnsProf = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+    const QString dns1 = dnsProf.primaryIp.trimmed().isEmpty() ? QStringLiteral("1.1.1.1") : dnsProf.primaryIp.trimmed();
+    const QString dns2 = dnsProf.secondaryIp.trimmed().isEmpty() ? QStringLiteral("1.0.0.1") : dnsProf.secondaryIp.trimmed();
 
-    // Ensure a DNS line exists in [Interface] so ISP DNS cannot leak
-    static const QRegularExpression dnsLineRe(R"((?im)^\s*DNS\s*=)");
-    if (!dnsLineRe.match(confText).hasMatch()) {
-        const DnsProfile &dnsProf = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-        const QString dnsVal = dnsProf.primaryIp.trimmed().isEmpty() ? QStringLiteral("1.1.1.1") : dnsProf.primaryIp.trimmed();
-        confText.replace(QRegularExpression(R"((?i)\[Interface\]\r?\n)"),
-                         QString("[Interface]\nDNS = %1\n").arg(dnsVal));
-    }
+    QString cfgText = srv.ovpnConfig;
+    cfgText += "\n";
+    cfgText += "windows-driver wintun\n";
+    cfgText += "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\n";
+    cfgText += "data-ciphers-fallback AES-128-CBC\n";
+    cfgText += "auth-nocache\n";
+    cfgText += QString("dhcp-option DNS %1\n").arg(dns1);
+    cfgText += QString("dhcp-option DNS %1\n").arg(dns2);
+    cfgText += "block-outside-dns\n";
+    cfgText += "connect-retry-max 2\n";
 
-    const QString activeConfPath = QDir::toNativeSeparators(wgStorageDir() + "/YuYuWG.conf");
-    QFile out(activeConfPath);
+    const QString activeOvpnPath = QDir::toNativeSeparators(QFileInfo(vpnGateCachePath()).absolutePath() + "/active.ovpn");
+    QFile out(activeOvpnPath);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        setStatus(trMsg("Aktif WireGuard yapılandırması yazılamadı.", "Failed to write active WireGuard config."));
+        setStatus(trMsg("OpenVPN yapılandırması yazılamadı.", "Failed to write OpenVPN config."));
         return;
     }
-    out.write(confText.toUtf8());
+    out.write(cfgText.toUtf8());
     out.close();
 
+    stopOpenVpnProcess();
     const int session = ++m_sessionCounter;
     m_connecting = true;
     m_connected = false;
+    m_verifying = false;
     emit connectionStateChanged();
 
-    const QString label = mapCountryCodeToLabel(prof.countryCode, m_language);
-    setStatus(trMsg("WireGuard Tüneli Kuruluyor (%1)...", "Connecting WireGuard Tunnel (%1)...").arg(label));
-
-    // Clean any leftover YuYuWG tunnel service before installing the fresh one
-    QProcess::execute(wgExe, {"/uninstalltunnelservice", "YuYuWG"});
+    const QString countryLabel = mapCountryCodeToLabel(srv.countryCode, srv.countryName, m_language);
+    setStatus(trMsg("Ülke Tüneli Kuruluyor (%1 · %2)...", "Connecting Country Tunnel (%1 · %2)...")
+                  .arg(countryLabel, srv.proto));
 
     auto *proc = new QProcess(this);
+    m_ovpnProc = proc;
+    proc->setWorkingDirectory(QFileInfo(ovpnExe).absolutePath());
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, session, countryLabel]() {
+        const QString text = QString::fromUtf8(proc->readAllStandardOutput());
+        if (proc != m_ovpnProc || session != m_sessionCounter) return;
+        if (!m_verifying && !m_connected && text.contains("Initialization Sequence Completed", Qt::CaseInsensitive)) {
+            m_verifying = true;
+            flushWindowsDnsCacheFast();
+            setStatus(trMsg("%1 Tüneli Hazır • Çıkış Doğrulanıyor...", "%1 Tunnel Ready • Verifying Exit...").arg(countryLabel));
+            QTimer::singleShot(500, this, [this, session]() {
+                verifyVpnGateDirect(session, 1);
+            });
+        }
+    });
+
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, session, prof](int exitCode, QProcess::ExitStatus status) {
+            [this, proc, session](int, QProcess::ExitStatus) {
+        if (proc != m_ovpnProc) {
+            proc->deleteLater();
+            return;
+        }
+        m_ovpnProc = nullptr;
         proc->deleteLater();
         if (session != m_sessionCounter) return;
 
-        if (status == QProcess::NormalExit && exitCode == 0) {
-            m_wgActive = true;
-            QSettings appCfg("YuYuDev", "YuYuDNS");
-            appCfg.setValue("WgBackup/dirty", true);
-            appCfg.sync();
-            flushWindowsDnsCacheFast();
-            setStatus(trMsg("WireGuard Adaptörü Hazır • Ülke Çıkışı Doğrulanıyor...",
-                            "WireGuard Adapter Ready • Verifying Country Exit..."));
-            QTimer::singleShot(900, this, [this, session]() {
-                verifyWireGuardDirect(session, 1);
-            });
-        } else {
-            m_connecting = false;
-            emit connectionStateChanged();
-            setStatus(trMsg("WireGuard tüneli başlatılamadı (.conf dosyasını kontrol edin).",
-                            "WireGuard tunnel failed to start (check your .conf file)."));
-        }
+        m_connected = false;
+        m_connecting = false;
+        m_uptimeTimer->stop();
+        m_keepaliveTimer->stop();
+        flushWindowsDnsCacheFast();
+        emit connectionStateChanged();
+        setStatus(trMsg("Ülke sunucusu yanıt vermedi — listeden başka bir sunucu deneyin.",
+                        "Country server disconnected — try another server from the list."));
+        QTimer::singleShot(200, this, &DnsEngine::refreshSystemAdapterInfo);
     });
-    proc->start(wgExe, {"/installtunnelservice", activeConfPath});
+
+    proc->start(ovpnExe, {"--config", activeOvpnPath});
+
+    QTimer::singleShot(28000, this, [this, session]() {
+        if (session != m_sessionCounter || m_connected || !m_connecting) return;
+        disconnectTunnel();
+        setStatus(trMsg("Zaman aşımı: Bu VPN Gate sunucusuna ulaşılamadı, başka bir sunucu seçin.",
+                        "Timed out: Could not reach this VPN Gate server, try another one."));
+    });
 #endif
 }
 
-void DnsEngine::stopWireGuardTunnel() {
+void DnsEngine::stopOpenVpnProcess() {
+    if (m_ovpnProc) {
+        QProcess *proc = m_ovpnProc;
+        m_ovpnProc = nullptr;
+        if (proc->state() != QProcess::NotRunning) {
+            proc->terminate();
+            if (!proc->waitForFinished(500)) {
+                proc->kill();
+                proc->waitForFinished(500);
+            }
+        }
+        proc->deleteLater();
 #ifdef _WIN32
-    QSettings appCfg("YuYuDev", "YuYuDNS");
-    const bool dirty = m_wgActive || appCfg.value("WgBackup/dirty", false).toBool();
-    m_wgActive = false;
-    if (!dirty) return;
-
-    const QString wgExe = findWireGuardExecutable();
-    if (!wgExe.isEmpty()) {
-        QProcess::execute(wgExe, {"/uninstalltunnelservice", "YuYuWG"});
-    }
-    appCfg.setValue("WgBackup/dirty", false);
-    appCfg.sync();
-    flushWindowsDnsCacheFast();
+        flushWindowsDnsCacheFast();
 #endif
+    }
 }
 
-void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
-    if (session != m_sessionCounter || m_connected || !m_wgActive) return;
+void DnsEngine::verifyVpnGateDirect(int session, int attempt) {
+    if (session != m_sessionCounter || m_connected || !m_ovpnProc) return;
 
     auto *nam = new QNetworkAccessManager(this);
     nam->setProxy(QNetworkProxy::NoProxy);
@@ -2514,7 +2465,7 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
     connect(timeout, &QTimer::timeout, reply, [reply]() {
         if (reply->isRunning()) reply->abort();
     });
-    timeout->start(6500);
+    timeout->start(7000);
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt]() {
         const qint64 elapsed = timer.elapsed();
@@ -2523,7 +2474,7 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
         reply->deleteLater();
         nam->deleteLater();
 
-        if (session != m_sessionCounter || m_connected || !m_wgActive) return;
+        if (session != m_sessionCounter || m_connected || !m_ovpnProc) return;
 
         if (ok) {
             static const QRegularExpression ipRe("(?m)^ip=(.+)$");
@@ -2539,7 +2490,7 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
             m_coloCode = !loc.isEmpty() ? loc : colo;
 
             if (!loc.isEmpty()) {
-                const QString country = mapCountryCodeToLabel(loc, m_language);
+                const QString country = mapCountryCodeToLabel(loc, loc, m_language);
                 m_coloCity = colo.isEmpty() ? QString("%1 (%2)").arg(country, loc)
                                             : QString("%1 (%2)").arg(country, colo);
             } else {
@@ -2547,7 +2498,7 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
             }
 
             m_currentLatencyMs = static_cast<int>(elapsed);
-            m_activeProtocolLabel = QString("WireGuard NT • %1").arg(selectedWgName());
+            m_activeProtocolLabel = QString("VPN Gate • OpenVPN WinTun");
             m_dohNam->setProxy(QNetworkProxy::NoProxy);
             m_pingNam->setProxy(QNetworkProxy::NoProxy);
             m_pingNam->clearConnectionCache();
@@ -2563,8 +2514,8 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
             m_uptimeTimer->start();
             m_keepaliveTimer->start();
 
-            setStatus(trMsg("WireGuard Aktif • Yurt Dışı Tüneli ve DNS Şifreli",
-                            "WireGuard Active • Foreign Tunnel & DNS Encrypted"));
+            setStatus(trMsg("Ülke Tüneli Aktif • Yurt Dışı Çıkışı ve DNS Şifreli",
+                            "Country Tunnel Active • Foreign Exit & DNS Encrypted"));
             emit connectionStateChanged();
             emit uptimeChanged();
             emit tunnelDetailsChanged();
@@ -2573,14 +2524,14 @@ void DnsEngine::verifyWireGuardDirect(int session, int attempt) {
             return;
         }
 
-        if (attempt < 7) {
-            QTimer::singleShot(1300, this, [this, session, attempt]() {
-                verifyWireGuardDirect(session, attempt + 1);
+        if (attempt < 5) {
+            QTimer::singleShot(1200, this, [this, session, attempt]() {
+                verifyVpnGateDirect(session, attempt + 1);
             });
         } else {
             disconnectTunnel();
-            setStatus(trMsg("WireGuard bağlandı ancak sunucudan yanıt alınamadı (.conf anahtar/sunucu kontrol edin).",
-                            "WireGuard started but handshake timed out (verify .conf peer/key)."));
+            setStatus(trMsg("Tünel açıldı ama internet doğrulanamadı — listeden başka sunucu seçin.",
+                            "Tunnel opened but verification failed — try another server."));
         }
     });
 }

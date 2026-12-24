@@ -4,19 +4,23 @@ enum class ConnectionMode(val id: Int) {
     HTTPS_TCP_443(0), // WARP MASQUE HTTP/2 TCP 443 + Full-System TUN
     FAST_QUIC(1),     // WARP MASQUE HTTP/3 UDP 443 + auto-fallback to TCP 443
     DOH_ONLY(2),      // Pure local TUN Encrypted DoH (0% VPN overhead, keeps real IP for mobile games)
-    WIREGUARD(3);     // Official WireGuard GoBackend (.conf country profiles)
+    VPN_GATE(3);      // Free live VPN Gate OpenVPN relays (no account required)
 
     companion object {
         fun fromId(id: Int): ConnectionMode = entries.firstOrNull { it.id == id } ?: HTTPS_TCP_443
     }
 }
 
-data class WgProfile(
-    val id: String,
-    val name: String,
+data class VpnGateServer(
+    val hostName: String,
+    val ip: String,
     val countryCode: String,
-    val endpoint: String,
-    val filePath: String
+    val countryName: String,
+    val pingMs: Int,
+    val speedMbps: Double,
+    val score: Long,
+    val proto: String,
+    val ovpnConfig: String
 )
 
 data class DnsProfile(

@@ -16,9 +16,12 @@ import com.yuyudev.yuyudns.R
 import com.yuyudev.yuyudns.dns.DnsWire
 import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
-import com.wireguard.android.backend.GoBackend
-import com.wireguard.android.backend.Tunnel
-import com.wireguard.config.Config
+import de.blinkt.openvpn.core.ConfigParser
+import de.blinkt.openvpn.core.ConnectionStatus
+import de.blinkt.openvpn.core.OpenVPNService
+import de.blinkt.openvpn.core.ProfileManager
+import de.blinkt.openvpn.core.VPNLaunchHelper
+import de.blinkt.openvpn.core.VpnStatus
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,10 +31,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.StringReader
 import java.util.concurrent.atomic.AtomicInteger
 
 class YuYuDnsVpnService : VpnService() {
@@ -66,14 +69,11 @@ class YuYuDnsVpnService : VpnService() {
     private var keepaliveJob: Job? = null
     private var connectJob: Job? = null
     private val tunWriteLock = Any()
-
-    private val wgBackend by lazy { GoBackend(applicationContext) }
-    private val wgTunnel = object : Tunnel {
-        override fun getName(): String = "YuYuWG"
-        override fun onStateChange(newState: Tunnel.State) {}
-    }
     @Volatile
-    private var wgActive = false
+    private var ovpnActive = false
+    @Volatile
+    private var ovpnConnectedSignal = false
+    private var ovpnStateListener: VpnStatus.StateListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -127,38 +127,73 @@ class YuYuDnsVpnService : VpnService() {
 
         connectJob = scope.launch {
             try {
-                if (mode == ConnectionMode.WIREGUARD) {
-                    val wgProf = st.activeWgProfile
-                    if (wgProf == null || !File(wgProf.filePath).exists()) {
+                if (mode == ConnectionMode.VPN_GATE) {
+                    val srv = st.activeVpnGateServer
+                    if (srv == null) {
                         failAndStop(
-                            if (isEn) "Import a WireGuard (.conf) country profile first"
-                            else "Önce bir WireGuard (.conf) ülke profili ekleyin"
+                            if (isEn) "Refresh and pick a country server first"
+                            else "Önce canlı ülke listesini yenileyip bir ülke seçin"
                         )
                         return@launch
                     }
-                    val countryLabel = YuYuDnsRepository.mapCountryCodeToLabel(wgProf.countryCode, st.language)
+                    val countryLabel = YuYuDnsRepository.mapCountryCodeToLabel(srv.countryCode, srv.countryName, st.language)
                     YuYuDnsRepository.updateState {
                         it.copy(
-                            statusText = if (isEn) "Connecting WireGuard ($countryLabel)..."
-                            else "WireGuard bağlanıyor ($countryLabel)..."
+                            statusText = if (isEn) "Connecting to $countryLabel (${srv.proto})..."
+                            else "$countryLabel sunucusuna bağlanıyor (${srv.proto})..."
                         )
                     }
-                    var confText = File(wgProf.filePath).readText()
-                    if (!Regex("""(?im)^\s*DNS\s*=""").containsMatchIn(confText)) {
-                        val dnsIp = profile.primaryIp.trim().ifBlank { "1.1.1.1" }
-                        confText = confText.replaceFirst(
-                            Regex("""(?i)\[Interface\]\r?\n"""),
-                            "[Interface]\nDNS = $dnsIp\n"
-                        )
-                    }
-                    val wgConfig = Config.parse(ByteArrayInputStream(confText.toByteArray(Charsets.UTF_8)))
-                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
-                    wgBackend.setState(wgTunnel, Tunnel.State.UP, wgConfig)
-                    wgActive = true
+                    val cp = ConfigParser()
+                    cp.parseConfig(StringReader(srv.ovpnConfig))
+                    val vp = cp.convertProfile()
+                    vp.mName = "YuYuDNS · $countryLabel"
+                    vp.mUsername = "vpn"
+                    vp.mPassword = "vpn"
+                    vp.mOverrideDNS = true
+                    vp.mDNS1 = profile.primaryIp.trim().ifBlank { "1.1.1.1" }
+                    vp.mDNS2 = profile.secondaryIp.trim().ifBlank { "1.0.0.1" }
+                    vp.mDataCiphers = "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC"
 
-                    delay(900)
+                    ovpnConnectedSignal = false
+                    val listener = object : VpnStatus.StateListener {
+                        override fun updateState(
+                            state: String?,
+                            logmessage: String?,
+                            localizedResId: Int,
+                            level: ConnectionStatus?,
+                            intent: Intent?
+                        ) {
+                            if (level == ConnectionStatus.LEVEL_CONNECTED) {
+                                ovpnConnectedSignal = true
+                            }
+                        }
+                        override fun setConnectedVPN(uuid: String?) {}
+                    }
+                    ovpnStateListener = listener
+                    VpnStatus.addStateListener(listener)
+
+                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
+                    ProfileManager.setTemporaryProfile(applicationContext, vp)
+                    ovpnActive = true
+                    VPNLaunchHelper.startOpenVpn(vp, applicationContext, "YuYuDNS", true)
+
+                    var waited = 0
+                    while (isActive && gen == sessionGen.get() && !ovpnConnectedSignal && waited < 22_000) {
+                        delay(500)
+                        waited += 500
+                    }
+                    if (gen != sessionGen.get()) return@launch
+                    if (!ovpnConnectedSignal) {
+                        failAndStop(
+                            if (isEn) "Server timed out — try another country server"
+                            else "Sunucu yanıt vermedi — listeden başka sunucu deneyin"
+                        )
+                        return@launch
+                    }
+
+                    delay(600)
                     var trace = com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1, "")
-                    repeat(5) {
+                    repeat(4) {
                         if (gen != sessionGen.get()) return@launch
                         val res = YuYuDnsRepository.dohClient.checkDirectTrace()
                         if (res.warpOn) {
@@ -168,24 +203,18 @@ class YuYuDnsVpnService : VpnService() {
                         delay(1200)
                     }
                     if (gen != sessionGen.get()) return@launch
-                    if (!trace.warpOn) {
-                        failAndStop(
-                            if (isEn) "WireGuard handshake timed out (check .conf)"
-                            else "WireGuard sunucusundan yanıt alınamadı (.conf kontrol edin)"
-                        )
-                        return@launch
-                    }
+                    val exitIp = trace.ip.ifEmpty { srv.ip }
                     val cityLabel = if (trace.loc.isNotEmpty()) {
-                        val c = YuYuDnsRepository.mapCountryCodeToLabel(trace.loc, YuYuDnsRepository.state.value.language)
+                        val c = YuYuDnsRepository.mapCountryCodeToLabel(trace.loc, countryLabel, YuYuDnsRepository.state.value.language)
                         if (trace.colo.isNotEmpty()) "$c (${trace.colo})" else "$c (${trace.loc})"
                     } else {
-                        countryLabel
+                        "$countryLabel (${srv.countryCode})"
                     }
                     onConnectedSuccess(
                         gen = gen,
-                        exitIp = trace.ip,
+                        exitIp = exitIp,
                         coloCity = cityLabel,
-                        latencyMs = trace.latencyMs
+                        latencyMs = if (trace.latencyMs > 0) trace.latencyMs else srv.pingMs.coerceAtLeast(1)
                     )
                     return@launch
                 }
@@ -489,10 +518,18 @@ class YuYuDnsVpnService : VpnService() {
         uptimeJob?.cancel(); uptimeJob = null
         keepaliveJob?.cancel(); keepaliveJob = null
         tunReaderJob?.cancel(); tunReaderJob = null
-        runCatching {
-            if (wgActive) {
-                wgActive = false
-                wgBackend.setState(wgTunnel, Tunnel.State.DOWN, null)
+        ovpnStateListener?.let { l ->
+            runCatching { VpnStatus.removeStateListener(l) }
+        }
+        ovpnStateListener = null
+        if (ovpnActive) {
+            ovpnActive = false
+            ovpnConnectedSignal = false
+            runCatching {
+                val stopIntent = Intent(applicationContext, OpenVPNService::class.java).apply {
+                    action = OpenVPNService.DISCONNECT_VPN
+                }
+                startService(stopIntent)
             }
         }
         runCatching {

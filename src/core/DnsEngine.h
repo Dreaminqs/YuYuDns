@@ -26,12 +26,16 @@ struct DnsProfile {
     bool blocksAds{false};
 };
 
-struct WgProfile {
-    QString id;
-    QString name;
+struct VpnGateServer {
+    QString hostName;
+    QString ip;
     QString countryCode;
-    QString endpoint;
-    QString filePath;
+    QString countryName;
+    int pingMs{-1};
+    double speedMbps{0.0};
+    qint64 score{0};
+    QString proto;
+    QString ovpnConfig;
 };
 
 class DnsEngine : public QObject {
@@ -56,10 +60,10 @@ class DnsEngine : public QObject {
     Q_PROPERTY(QString localDohEndpoint READ localDohEndpoint CONSTANT)
     Q_PROPERTY(bool localDohActive READ isLocalDohActive NOTIFY localDohActiveChanged)
     Q_PROPERTY(bool warpBinaryAvailable READ isWarpBinaryAvailable CONSTANT)
-    Q_PROPERTY(bool wireGuardAvailable READ isWireGuardAvailable CONSTANT)
-    Q_PROPERTY(QVariantList wgProfiles READ wgProfiles NOTIFY wgProfilesChanged)
-    Q_PROPERTY(int selectedWgIndex READ selectedWgIndex NOTIFY wgProfilesChanged)
-    Q_PROPERTY(QString selectedWgName READ selectedWgName NOTIFY wgProfilesChanged)
+    Q_PROPERTY(QVariantList vpnGateServers READ vpnGateServers NOTIFY vpnGateChanged)
+    Q_PROPERTY(int selectedVpnGateIndex READ selectedVpnGateIndex NOTIFY vpnGateChanged)
+    Q_PROPERTY(bool vpnGateLoading READ isVpnGateLoading NOTIFY vpnGateChanged)
+    Q_PROPERTY(QString vpnGateError READ vpnGateError NOTIFY vpnGateChanged)
 
     Q_PROPERTY(int selectedProfileIndex READ selectedProfileIndex NOTIFY dnsProfilesChanged)
     Q_PROPERTY(QString selectedProfileName READ selectedProfileName NOTIFY dnsProfilesChanged)
@@ -92,7 +96,7 @@ public:
         ModeQuickUdpWarp   = 1, // WARP HTTP/3 over UDP 443 QUIC + Windows System Proxy
         ModeLocalDohOnly   = 2, // Local DoH (127.0.0.1:5353) + Local WARP Proxy (127.0.0.1:40808)
         ModeFullSystemTun  = 3, // Native WinTun Layer-3 Adapter + MASQUE HTTP/2 (TCP 443): Games + All Browsers + DNS
-        ModeWireGuard      = 4  // WireGuard NT Kernel Tunnel (.conf country profiles)
+        ModeVpnGate        = 4  // VPN Gate Free Community OpenVPN Relays (Live Country Picker)
     };
     Q_ENUM(ConnectionMode)
 
@@ -127,11 +131,11 @@ public:
     QString localDohEndpoint() const { return QString("127.0.0.1:%1").arg(m_dohPort); }
     bool isLocalDohActive() const { return m_localDohActive; }
     bool isWarpBinaryAvailable() const;
-    bool isWireGuardAvailable() const;
 
-    QVariantList wgProfiles() const;
-    int selectedWgIndex() const { return m_selectedWgIndex; }
-    QString selectedWgName() const;
+    QVariantList vpnGateServers() const;
+    int selectedVpnGateIndex() const { return m_selectedVpnGateIndex; }
+    bool isVpnGateLoading() const { return m_vpnGateLoading; }
+    QString vpnGateError() const { return m_vpnGateError; }
 
     int selectedProfileIndex() const { return m_selectedProfileIndex; }
     QString selectedProfileName() const;
@@ -181,9 +185,8 @@ public:
     Q_INVOKABLE void regenerateWarpIdentity();
     Q_INVOKABLE void chooseCustomLogo();
     Q_INVOKABLE void resetCustomLogo();
-    Q_INVOKABLE void importWireGuardConfigs();
-    Q_INVOKABLE void selectWgProfile(int index);
-    Q_INVOKABLE void deleteWgProfile(int index);
+    Q_INVOKABLE void refreshVpnGateServers();
+    Q_INVOKABLE void selectVpnGateServer(int index);
     Q_INVOKABLE void prepareForQuit();
 
 signals:
@@ -205,7 +208,7 @@ signals:
     void customLogoChanged();
     void glassOpacityChanged();
     void darkThemeChanged();
-    void wgProfilesChanged();
+    void vpnGateChanged();
 
 private:
     void initProfiles();
@@ -214,16 +217,14 @@ private:
     void recoverDirtyNetworkIfNeeded();
 
     QString findUsqueExecutable() const;
-    QString findWireGuardExecutable() const;
+    QString findOpenVpnExecutable() const;
     QString usqueConfigPath() const;
-    QString wgStorageDir() const;
-    void loadWgProfiles();
-    void saveWgProfiles();
-    void startWireGuardTunnel();
-    void stopWireGuardTunnel();
-    void verifyWireGuardDirect(int session, int attempt);
-    static QString detectCountryCode(const QString &nameHint, const QString &confContent);
-    static QString mapCountryCodeToLabel(const QString &cc, const QString &lang);
+    QString vpnGateCachePath() const;
+    void parseVpnGateCsv(const QByteArray &raw);
+    void startVpnGateTunnel();
+    void stopOpenVpnProcess();
+    void verifyVpnGateDirect(int session, int attempt);
+    static QString mapCountryCodeToLabel(const QString &cc, const QString &fallback, const QString &lang);
     void startUsqueFlow(bool forceHttp2Fallback = false);
     void launchForMode(const QString &exePath, const QString &configPath, int session, bool useHttp2);
     void launchUsqueProcess(const QString &exePath, const QString &configPath, int session, bool useHttp2);
@@ -276,9 +277,11 @@ private:
     bool m_benchmarking = false;
     int m_pendingBenchmarks = 0;
 
-    QVector<WgProfile> m_wgProfiles;
-    int m_selectedWgIndex = -1;
-    bool m_wgActive = false;
+    QVector<VpnGateServer> m_vpnGateServers;
+    int m_selectedVpnGateIndex = -1;
+    bool m_vpnGateLoading = false;
+    QString m_vpnGateError;
+    QProcess *m_ovpnProc = nullptr;
 
     QString m_customPrimaryIp = "1.1.1.1";
     QString m_customSecondaryIp = "1.0.0.1";

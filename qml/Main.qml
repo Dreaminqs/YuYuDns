@@ -57,7 +57,7 @@ ApplicationWindow {
     function modeDescription() {
         var m = dnsEngine.connectionMode;
         if (m === 3) return I18n.t("descFull");
-        if (m === 4) return I18n.t("descWg");
+        if (m === 4) return I18n.t("descVg");
         if (m === 0) return I18n.t("descHttps");
         if (m === 1) return I18n.t("descQuic");
         return I18n.t("descLocal");
@@ -915,7 +915,7 @@ ApplicationWindow {
                             Repeater {
                                 model: [
                                     { modeVal: 3, labelKey: "segFull" },
-                                    { modeVal: 4, labelKey: "segWg" },
+                                    { modeVal: 4, labelKey: "segVg" },
                                     { modeVal: 0, labelKey: "segHttps" },
                                     { modeVal: 1, labelKey: "segQuic" },
                                     { modeVal: 2, labelKey: "segLocal" }
@@ -972,7 +972,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Text {
-                                    text: I18n.t("wgProfilesTitle")
+                                    text: I18n.t("vgTitle")
                                     color: Theme.muted
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 11
@@ -983,81 +983,74 @@ ApplicationWindow {
                                     implicitHeight: 30
                                     pixelSize: 12
                                     primaryPink: true
-                                    text: I18n.t("wgImportBtn")
-                                    onClicked: dnsEngine.importWireGuardConfigs()
+                                    enabled: !dnsEngine.vpnGateLoading
+                                    text: dnsEngine.vpnGateLoading ? I18n.t("vgLoading") : I18n.t("vgRefreshBtn")
+                                    onClicked: dnsEngine.refreshVpnGateServers()
                                 }
                             }
 
-                            Rectangle {
-                                visible: dnsEngine.wgProfiles.length === 0
+                            Text {
+                                visible: dnsEngine.vpnGateError !== ""
                                 Layout.fillWidth: true
-                                implicitHeight: wgEmptyCol.implicitHeight + 20
-                                radius: 14
-                                color: Theme.insetBg
-                                border.width: 1
-                                border.color: Theme.divider
+                                text: dnsEngine.vpnGateError
+                                color: Theme.dangerRed
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
 
-                                ColumnLayout {
-                                    id: wgEmptyCol
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    spacing: 8
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: I18n.t("wgEmptyHint")
-                                        color: Theme.descText
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 12
-                                        wrapMode: Text.WordWrap
-                                    }
-                                    RowLayout {
-                                        spacing: 8
-                                        WavyLink {
-                                            text: I18n.t("wgGetProtonBtn")
-                                            onClicked: Qt.openUrlExternally("https://account.protonvpn.com/downloads")
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                    }
+                            Rectangle {
+                                visible: dnsEngine.vpnGateServers.length === 0 && !dnsEngine.vpnGateLoading
+                                Layout.fillWidth: true
+                                height: 42
+                                radius: 12
+                                color: Theme.insetBg
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: I18n.t("vgEmpty")
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
                                 }
                             }
 
                             Flickable {
-                                visible: dnsEngine.wgProfiles.length > 0
+                                visible: dnsEngine.vpnGateServers.length > 0
                                 Layout.fillWidth: true
-                                implicitHeight: Math.min(wgListCol.implicitHeight, 132)
-                                contentHeight: wgListCol.implicitHeight
+                                implicitHeight: Math.min(vgListCol.implicitHeight, 150)
+                                contentHeight: vgListCol.implicitHeight
                                 clip: true
                                 boundsBehavior: Flickable.StopAtBounds
 
                                 ColumnLayout {
-                                    id: wgListCol
+                                    id: vgListCol
                                     width: parent.width
                                     spacing: 6
 
                                     Repeater {
-                                        model: dnsEngine.wgProfiles
+                                        model: dnsEngine.vpnGateServers
                                         delegate: Rectangle {
                                             Layout.fillWidth: true
-                                            height: 40
+                                            height: 38
                                             radius: 12
                                             color: modelData.isSelected
                                                    ? Theme.modeActiveBg
-                                                   : (wgRowMa.containsMouse ? Theme.hoverTint : Theme.insetBg)
+                                                   : (vgRowMa.containsMouse ? Theme.hoverTint : Theme.insetBg)
                                             border.width: modelData.isSelected ? 2 : 1
                                             border.color: modelData.isSelected ? Theme.ink : Theme.divider
 
                                             MouseArea {
-                                                id: wgRowMa
+                                                id: vgRowMa
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: dnsEngine.selectWgProfile(modelData.index)
+                                                onClicked: dnsEngine.selectVpnGateServer(modelData.index)
                                             }
 
                                             RowLayout {
                                                 anchors.fill: parent
                                                 anchors.leftMargin: 10
-                                                anchors.rightMargin: 8
+                                                anchors.rightMargin: 10
                                                 spacing: 8
 
                                                 Rectangle {
@@ -1078,34 +1071,18 @@ ApplicationWindow {
                                                 Text {
                                                     Layout.fillWidth: true
                                                     elide: Text.ElideRight
-                                                    text: modelData.countryName + " · " + modelData.name
+                                                    text: modelData.countryName + " · " + modelData.ip
                                                     color: modelData.isSelected ? Theme.modeActiveFg : Theme.ink
                                                     font.family: Theme.fontFamily
                                                     font.pixelSize: 12
                                                     font.weight: Font.Bold
                                                 }
 
-                                                Rectangle {
-                                                    width: 24
-                                                    height: 24
-                                                    radius: 8
-                                                    color: wgDelMa.containsMouse ? Theme.dangerRed : "transparent"
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "×"
-                                                        color: wgDelMa.containsMouse
-                                                               ? "#FFFFFF"
-                                                               : (modelData.isSelected ? Theme.modeActiveFg : Theme.muted)
-                                                        font.pixelSize: 14
-                                                        font.weight: Font.Bold
-                                                    }
-                                                    MouseArea {
-                                                        id: wgDelMa
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: dnsEngine.deleteWgProfile(modelData.index)
-                                                    }
+                                                Text {
+                                                    text: modelData.proto + " · " + modelData.speedMbps + " Mbps"
+                                                    color: modelData.isSelected ? Theme.modeActiveFg : Theme.muted
+                                                    font.family: Theme.monoFont
+                                                    font.pixelSize: 11
                                                 }
                                             }
                                         }

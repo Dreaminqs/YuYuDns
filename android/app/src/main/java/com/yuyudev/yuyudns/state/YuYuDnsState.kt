@@ -7,15 +7,13 @@ import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.model.DefaultDnsProfiles
 import com.yuyudev.yuyudns.model.DnsProfile
 import com.yuyudev.yuyudns.model.ReleaseUpdateInfo
-import com.yuyudev.yuyudns.model.WgProfile
+import com.yuyudev.yuyudns.model.VpnGateServer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.util.UUID
+import java.util.Base64
 
 data class UiState(
     val connected: Boolean = false,
@@ -28,8 +26,10 @@ data class UiState(
     val connectionMode: ConnectionMode = ConnectionMode.HTTPS_TCP_443,
     val profiles: List<DnsProfile> = DefaultDnsProfiles.list(),
     val selectedProfileIndex: Int = 0,
-    val wgProfiles: List<WgProfile> = emptyList(),
-    val selectedWgIndex: Int = -1,
+    val vpnGateServers: List<VpnGateServer> = emptyList(),
+    val selectedVpnGateIndex: Int = -1,
+    val vpnGateLoading: Boolean = false,
+    val vpnGateError: String = "",
     val benchmarking: Boolean = false,
     val fastestProfileIndex: Int = -1,
     val customIp1: String = "1.1.1.1",
@@ -50,8 +50,8 @@ data class UiState(
 ) {
     val activeProfile: DnsProfile
         get() = profiles.getOrElse(selectedProfileIndex) { profiles.first() }
-    val activeWgProfile: WgProfile?
-        get() = wgProfiles.getOrNull(selectedWgIndex)
+    val activeVpnGateServer: VpnGateServer?
+        get() = vpnGateServers.getOrNull(selectedVpnGateIndex)
 }
 
 object YuYuDnsRepository {
@@ -79,9 +79,11 @@ object YuYuDnsRepository {
             ?: "https://cloudflare-dns.com/dns-query"
         val profiles = DefaultDnsProfiles.list(customIp1, customIp2, customDoh)
         val selIdx = prefs.getInt("selectedProfile", 0).coerceIn(0, profiles.lastIndex)
-        val wgList = loadWgProfilesFromDisk(context)
-        val rawWgIdx = prefs.getInt("selectedWgIndex", 0)
-        val wgIdx = if (wgList.isEmpty()) -1 else rawWgIdx.coerceIn(0, wgList.lastIndex)
+        val cachedVg = runCatching {
+            val f = File(context.applicationContext.filesDir, "vpngate/servers.csv")
+            if (f.exists()) parseVpnGateCsv(f.readText()) else emptyList()
+        }.getOrDefault(emptyList())
+        val vgIdx = if (cachedVg.isEmpty()) -1 else 0
 
         _state.update {
             it.copy(
@@ -93,8 +95,8 @@ object YuYuDnsRepository {
                 customDohUrl = customDoh,
                 profiles = profiles,
                 selectedProfileIndex = selIdx,
-                wgProfiles = wgList,
-                selectedWgIndex = wgIdx
+                vpnGateServers = cachedVg,
+                selectedVpnGateIndex = vgIdx
             )
         }
     }
@@ -186,172 +188,137 @@ object YuYuDnsRepository {
         }
     }
 
-    private fun wgDir(context: Context): File =
-        File(context.applicationContext.filesDir, "wireguard/profiles").apply { mkdirs() }
-
-    private fun wgMetaFile(context: Context): File =
-        File(context.applicationContext.filesDir, "wireguard/profiles.json").apply { parentFile?.mkdirs() }
-
-    private fun loadWgProfilesFromDisk(context: Context): List<WgProfile> {
-        val meta = wgMetaFile(context)
-        if (!meta.exists()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(meta.readText())
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val fp = o.optString("filePath")
-                    if (fp.isNotEmpty() && File(fp).exists()) {
-                        add(
-                            WgProfile(
-                                id = o.optString("id"),
-                                name = o.optString("name"),
-                                countryCode = o.optString("countryCode", "WG"),
-                                endpoint = o.optString("endpoint"),
-                                filePath = fp
-                            )
-                        )
-                    }
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveWgProfilesToDisk(context: Context, list: List<WgProfile>, selectedIdx: Int) {
-        val arr = JSONArray()
-        list.forEach { p ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("name", p.name)
-                    put("countryCode", p.countryCode)
-                    put("endpoint", p.endpoint)
-                    put("filePath", p.filePath)
-                }
-            )
-        }
-        runCatching { wgMetaFile(context).writeText(arr.toString(2)) }
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putInt("selectedWgIndex", selectedIdx).apply()
-    }
-
-    fun importWgConfig(context: Context, rawFileName: String, content: String): Boolean {
-        if (!content.contains("[Interface]", ignoreCase = true)
-            || !content.contains("PrivateKey", ignoreCase = true)
-            || !content.contains("[Peer]", ignoreCase = true)
-            || !content.contains("PublicKey", ignoreCase = true)
-        ) {
-            return false
-        }
-        val id = UUID.randomUUID().toString()
-        val dest = File(wgDir(context), "$id.conf")
-        dest.writeText(content)
-
-        val baseName = rawFileName.substringAfterLast('/').substringBeforeLast('.').ifBlank { "WireGuard" }
-        val cc = detectCountryCode(baseName, content)
-        val ep = Regex("""(?im)^\s*Endpoint\s*=\s*([^\s#]+)""").find(content)?.groupValues?.getOrNull(1).orEmpty()
-
-        val profile = WgProfile(id = id, name = baseName, countryCode = cc, endpoint = ep, filePath = dest.absolutePath)
-        val updated = _state.value.wgProfiles + profile
-        val newIdx = updated.lastIndex
-        saveWgProfilesToDisk(context, updated, newIdx)
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putInt("mode", ConnectionMode.WIREGUARD.id).apply()
-        _state.update {
-            it.copy(
-                wgProfiles = updated,
-                selectedWgIndex = newIdx,
-                connectionMode = ConnectionMode.WIREGUARD
-            )
-        }
-        return true
-    }
-
-    fun selectWgProfile(context: Context, index: Int) {
-        val list = _state.value.wgProfiles
+    fun selectVpnGateServer(context: Context, index: Int) {
+        val list = _state.value.vpnGateServers
         if (index !in list.indices) return
-        saveWgProfilesToDisk(context, list, index)
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putInt("mode", ConnectionMode.WIREGUARD.id).apply()
+            .edit().putInt("mode", ConnectionMode.VPN_GATE.id).apply()
         _state.update {
             it.copy(
-                selectedWgIndex = index,
-                connectionMode = ConnectionMode.WIREGUARD
+                selectedVpnGateIndex = index,
+                connectionMode = ConnectionMode.VPN_GATE
             )
         }
     }
 
-    fun deleteWgProfile(context: Context, index: Int) {
-        val current = _state.value.wgProfiles
-        if (index !in current.indices) return
-        runCatching { File(current[index].filePath).delete() }
-        val updated = current.toMutableList().also { it.removeAt(index) }
-        val nextIdx = when {
-            updated.isEmpty() -> -1
-            _state.value.selectedWgIndex >= updated.size -> updated.lastIndex
-            else -> _state.value.selectedWgIndex
-        }
-        saveWgProfilesToDisk(context, updated, nextIdx)
-        _state.update { it.copy(wgProfiles = updated, selectedWgIndex = nextIdx) }
-    }
-
-    fun detectCountryCode(nameHint: String, confContent: String): String {
-        val known = listOf(
-            "NL", "RO", "PL", "US", "JP", "DE", "GB", "UK", "FR", "CH",
-            "SE", "NO", "CA", "SG", "AT", "BG", "GR", "IT", "ES", "FI",
-            "CZ", "HU", "TR", "KR", "AU", "BR", "UA", "DK", "BE", "IE"
+    suspend fun refreshVpnGateServers(context: Context) {
+        if (_state.value.vpnGateLoading) return
+        _state.update { it.copy(vpnGateLoading = true, vpnGateError = "") }
+        val res = dohClient.fetchVpnGateCsv()
+        res.fold(
+            onSuccess = { csv ->
+                runCatching {
+                    val f = File(context.applicationContext.filesDir, "vpngate/servers.csv")
+                    f.parentFile?.mkdirs()
+                    f.writeText(csv)
+                }
+                val parsed = parseVpnGateCsv(csv)
+                _state.update { st ->
+                    val nextIdx = when {
+                        parsed.isEmpty() -> -1
+                        st.selectedVpnGateIndex in parsed.indices -> st.selectedVpnGateIndex
+                        else -> 0
+                    }
+                    st.copy(
+                        vpnGateServers = parsed,
+                        selectedVpnGateIndex = nextIdx,
+                        vpnGateLoading = false,
+                        vpnGateError = if (parsed.isEmpty()) {
+                            if (st.language == "en") "No servers parsed." else "Sunucu listesi çözümlenemedi."
+                        } else ""
+                    )
+                }
+            },
+            onFailure = { e ->
+                _state.update { st ->
+                    st.copy(
+                        vpnGateLoading = false,
+                        vpnGateError = (if (st.language == "en") "Failed to fetch list: " else "Liste alınamadı: ") +
+                            (e.message ?: "")
+                    )
+                }
+            }
         )
-        val scan = buildString {
-            append(nameHint).append('\n')
-            confContent.lineSequence().take(12).filter { it.trimStart().startsWith("#") }.forEach {
-                append(it).append('\n')
-            }
-        }.uppercase()
-        for (cc in known) {
-            if (Regex("""(^|[^A-Z])$cc([^A-Z]|$)""").containsMatchIn(scan)) {
-                return if (cc == "UK") "GB" else cc
-            }
-        }
-        return "WG"
     }
 
-    fun mapCountryCodeToLabel(cc: String, lang: String): String {
+    fun parseVpnGateCsv(raw: String): List<VpnGateServer> {
+        val parsed = mutableListOf<VpnGateServer>()
+        for (rawLine in raw.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("*") || line.startsWith("#")) continue
+            val cols = line.split(',')
+            if (cols.size < 15) continue
+            val b64 = cols[14].trim()
+            if (b64.isEmpty()) continue
+            val ovpn = runCatching { String(Base64.getDecoder().decode(b64), Charsets.UTF_8) }.getOrNull() ?: continue
+            if (!ovpn.contains("remote ", ignoreCase = true)) continue
+
+            val proto = if (Regex("""(?im)^\s*proto\s+tcp""").containsMatchIn(ovpn)) "TCP" else "UDP"
+            parsed.add(
+                VpnGateServer(
+                    hostName = cols[0].trim(),
+                    ip = cols[1].trim(),
+                    score = cols[2].trim().toLongOrNull() ?: 0L,
+                    pingMs = cols[3].trim().toIntOrNull() ?: -1,
+                    speedMbps = (cols[4].trim().toDoubleOrNull() ?: 0.0) / 1_000_000.0,
+                    countryName = cols[5].trim(),
+                    countryCode = cols[6].trim().uppercase().ifEmpty { "VP" },
+                    proto = proto,
+                    ovpnConfig = ovpn
+                )
+            )
+        }
+        parsed.sortWith(
+            compareByDescending<VpnGateServer> { it.proto == "TCP" }
+                .thenByDescending { it.score }
+                .thenByDescending { it.speedMbps }
+        )
+        val perCountry = mutableMapOf<String, Int>()
+        val balanced = mutableListOf<VpnGateServer>()
+        for (s in parsed) {
+            val cnt = perCountry.getOrDefault(s.countryCode, 0)
+            if (cnt >= 4) continue
+            perCountry[s.countryCode] = cnt + 1
+            balanced.add(s)
+            if (balanced.size >= 40) break
+        }
+        return balanced
+    }
+
+    fun mapCountryCodeToLabel(cc: String, fallback: String, lang: String): String {
         val en = lang == "en"
         val map = mapOf(
-            "NL" to ("Hollanda" to "Netherlands"),
-            "RO" to ("Romanya" to "Romania"),
-            "PL" to ("Polonya" to "Poland"),
-            "US" to ("ABD" to "United States"),
             "JP" to ("Japonya" to "Japan"),
+            "KR" to ("Güney Kore" to "South Korea"),
+            "US" to ("ABD" to "United States"),
+            "TH" to ("Tayland" to "Thailand"),
+            "VN" to ("Vietnam" to "Vietnam"),
+            "RO" to ("Romanya" to "Romania"),
             "DE" to ("Almanya" to "Germany"),
+            "NL" to ("Hollanda" to "Netherlands"),
             "GB" to ("İngiltere" to "United Kingdom"),
             "FR" to ("Fransa" to "France"),
-            "CH" to ("İsviçre" to "Switzerland"),
-            "SE" to ("İsveç" to "Sweden"),
-            "NO" to ("Norveç" to "Norway"),
+            "PL" to ("Polonya" to "Poland"),
+            "RU" to ("Rusya" to "Russia"),
             "CA" to ("Kanada" to "Canada"),
             "SG" to ("Singapur" to "Singapore"),
-            "AT" to ("Avusturya" to "Austria"),
-            "BG" to ("Bulgaristan" to "Bulgaria"),
-            "GR" to ("Yunanistan" to "Greece"),
+            "TW" to ("Tayvan" to "Taiwan"),
+            "ID" to ("Endonezya" to "Indonesia"),
+            "IN" to ("Hindistan" to "India"),
+            "UA" to ("Ukrayna" to "Ukraine"),
+            "BR" to ("Brezilya" to "Brazil"),
+            "CH" to ("İsviçre" to "Switzerland"),
+            "SE" to ("İsveç" to "Sweden"),
             "IT" to ("İtalya" to "Italy"),
             "ES" to ("İspanya" to "Spain"),
-            "FI" to ("Finlandiya" to "Finland"),
-            "CZ" to ("Çekya" to "Czechia"),
-            "HU" to ("Macaristan" to "Hungary"),
-            "TR" to ("Türkiye" to "Turkey"),
-            "KR" to ("Güney Kore" to "South Korea"),
-            "AU" to ("Avustralya" to "Australia"),
-            "BR" to ("Brezilya" to "Brazil"),
-            "UA" to ("Ukrayna" to "Ukraine"),
-            "DK" to ("Danimarka" to "Denmark"),
-            "BE" to ("Belçika" to "Belgium"),
-            "IE" to ("İrlanda" to "Ireland")
+            "AT" to ("Avusturya" to "Austria"),
+            "TR" to ("Türkiye" to "Turkey")
         )
         val pair = map[cc.trim().uppercase()]
         return when {
             pair != null -> if (en) pair.second else pair.first
-            else -> if (en) "WireGuard Server" else "WireGuard Sunucu"
+            fallback.isNotBlank() -> fallback
+            else -> cc
         }
     }
 }

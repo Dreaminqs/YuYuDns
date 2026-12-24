@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "YuYuDNS-Android"
 include(":app")
+include(":vpnLib")
