@@ -30,6 +30,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -573,7 +574,7 @@ void DnsEngine::setBypassCampusDomains(bool bypass) {
     emit bypassCampusDomainsChanged();
 
     if (m_connected && (m_connectionMode == ModeEduroamTcpWarp || m_connectionMode == ModeQuickUdpWarp || m_connectionMode == ModeByeDpi)) {
-        applyWindowsSystemProxy(true, m_connectionMode == ModeByeDpi);
+        applyWindowsSystemProxy(true, false);
     }
 }
 
@@ -2720,9 +2721,10 @@ void DnsEngine::startByeDpiFlow() {
     });
 
     // Verified Turkish ISP DPI bypass preset: TLS ClientHello split at 1 byte + TLS record split at SNI, auto-fallback to OOB
+    const int socksPort = m_proxyPort + 1;
     const QStringList args = {
         "-i", "127.0.0.1",
-        "-p", QString::number(m_proxyPort),
+        "-p", QString::number(socksPort),
         "-s", "1",
         "-r", "1+s",
         "-Ar",
@@ -2730,6 +2732,7 @@ void DnsEngine::startByeDpiFlow() {
         "-r", "1+s"
     };
     proc->start(exePath, args);
+    startHttpToSocksBridge();
 
     QTimer::singleShot(450, this, [this, session]() {
         verifyByeDpi(session, 1);
@@ -2737,6 +2740,7 @@ void DnsEngine::startByeDpiFlow() {
 }
 
 void DnsEngine::stopByeDpiProcess() {
+    stopHttpToSocksBridge();
     if (m_byeDpiProc) {
         QProcess *proc = m_byeDpiProc;
         m_byeDpiProc = nullptr;
@@ -2767,12 +2771,196 @@ void DnsEngine::stopByeDpiProcess() {
 #endif
 }
 
+void DnsEngine::startHttpToSocksBridge() {
+    stopHttpToSocksBridge();
+    m_httpBridgeServer = new QTcpServer(this);
+    connect(m_httpBridgeServer, &QTcpServer::newConnection, this, [this]() {
+        while (m_httpBridgeServer && m_httpBridgeServer->hasPendingConnections()) {
+            QTcpSocket *client = m_httpBridgeServer->nextPendingConnection();
+            handleHttpBridgeClient(client);
+        }
+    });
+    m_httpBridgeServer->listen(QHostAddress::LocalHost, static_cast<quint16>(m_proxyPort));
+}
+
+void DnsEngine::stopHttpToSocksBridge() {
+    if (m_httpBridgeServer) {
+        m_httpBridgeServer->close();
+        m_httpBridgeServer->deleteLater();
+        m_httpBridgeServer = nullptr;
+    }
+    m_dohHostCache.clear();
+}
+
+void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const QString &ip)> cb) {
+    QHostAddress literalAddr;
+    if (literalAddr.setAddress(host)) {
+        cb(host);
+        return;
+    }
+    const QString key = host.trimmed().toLower();
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    auto it = m_dohHostCache.find(key);
+    if (it != m_dohHostCache.end() && nowMs < it->expiresAtMs) {
+        cb(it->ip);
+        return;
+    }
+
+    // Use a direct QNetworkAccessManager (no proxy) for encrypted HTTPS DoH resolution
+    const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+    const QByteArray wire = buildDnsWireQuery(key, static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65535)));
+
+    QNetworkRequest req((QUrl(prof.dohUrl)));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
+    req.setRawHeader("Accept", "application/dns-message");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.3");
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
+
+    QNetworkReply *reply = m_dohNam->post(req, wire);
+    QTimer *to = new QTimer(reply);
+    to->setSingleShot(true);
+    connect(to, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning()) reply->abort();
+    });
+    to->start(3500);
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, cb]() {
+        const QByteArray resp = reply->readAll();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = (reply->error() == QNetworkReply::NoError && code == 200 && resp.size() >= 12);
+        reply->deleteLater();
+
+        if (ok) {
+            const QStringList ips = parseDnsWireARecords(resp);
+            if (!ips.isEmpty()) {
+                const QString ip = ips.first();
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
+                m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
+                cb(ip);
+                return;
+            }
+        }
+        cb(key); // fallback to hostname
+    });
+}
+
+void DnsEngine::handleHttpBridgeClient(QTcpSocket *client) {
+    if (!client) return;
+    auto reqBuf = std::make_shared<QByteArray>();
+    auto handled = std::make_shared<bool>(false);
+
+    connect(client, &QTcpSocket::disconnected, client, &QObject::deleteLater);
+
+    connect(client, &QTcpSocket::readyRead, this, [this, client, reqBuf, handled]() {
+        if (*handled) return;
+        reqBuf->append(client->readAll());
+        const int headerEnd = reqBuf->indexOf("\r\n\r\n");
+        if (headerEnd < 0) {
+            if (reqBuf->size() > 16384) client->close();
+            return;
+        }
+        *handled = true;
+
+        const QByteArray headerBlock = reqBuf->left(headerEnd);
+        const QByteArray trailing = reqBuf->mid(headerEnd + 4);
+        const QList<QByteArray> lines = headerBlock.split('\n');
+        if (lines.isEmpty()) {
+            client->close();
+            return;
+        }
+        const QList<QByteArray> parts = lines.first().trimmed().split(' ');
+        if (parts.size() < 2) {
+            client->close();
+            return;
+        }
+
+        const QByteArray method = parts[0].toUpper();
+        const QString target = QString::fromLatin1(parts[1]);
+        QString host;
+        quint16 port = 443;
+        bool isConnect = (method == "CONNECT");
+        QByteArray plainForwardData;
+
+        if (isConnect) {
+            const int colon = target.lastIndexOf(':');
+            if (colon > 0) {
+                host = target.left(colon);
+                port = static_cast<quint16>(target.mid(colon + 1).toUShort());
+                if (port == 0) port = 443;
+            } else {
+                host = target;
+                port = 443;
+            }
+        } else {
+            const QUrl u(target);
+            host = u.host();
+            port = static_cast<quint16>(u.port(80));
+            if (host.isEmpty()) {
+                client->close();
+                return;
+            }
+            QString path = u.path(QUrl::FullyEncoded);
+            if (path.isEmpty()) path = "/";
+            if (u.hasQuery()) path += "?" + u.query(QUrl::FullyEncoded);
+            QByteArray firstLine = method + " " + path.toLatin1() + " " + (parts.size() >= 3 ? parts[2] : QByteArray("HTTP/1.1"));
+            plainForwardData = firstLine + "\r\n";
+            for (int i = 1; i < lines.size(); ++i) {
+                const QByteArray ln = lines[i].trimmed();
+                if (ln.toLower().startsWith("proxy-connection:")) continue;
+                plainForwardData += ln + "\r\n";
+            }
+            plainForwardData += "\r\n" + trailing;
+        }
+
+        QPointer<QTcpSocket> clientPtr(client);
+        resolveHostViaDoh(host, [this, clientPtr, port, isConnect, trailing, plainForwardData](const QString &resolvedIp) {
+            if (!clientPtr || clientPtr->state() != QAbstractSocket::ConnectedState) return;
+
+            auto *upstream = new QTcpSocket(this);
+            upstream->setProxy(QNetworkProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1", static_cast<quint16>(m_proxyPort + 1)));
+
+            QPointer<QTcpSocket> upPtr(upstream);
+            connect(upstream, &QTcpSocket::connected, this, [clientPtr, upPtr, isConnect, trailing, plainForwardData]() {
+                if (!clientPtr || !upPtr) return;
+                if (isConnect) {
+                    clientPtr->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    if (!trailing.isEmpty()) upPtr->write(trailing);
+                } else {
+                    upPtr->write(plainForwardData);
+                }
+
+                QObject::connect(clientPtr, &QTcpSocket::readyRead, upPtr, [clientPtr, upPtr]() {
+                    if (clientPtr && upPtr) upPtr->write(clientPtr->readAll());
+                });
+                QObject::connect(upPtr, &QTcpSocket::readyRead, clientPtr, [clientPtr, upPtr]() {
+                    if (clientPtr && upPtr) clientPtr->write(upPtr->readAll());
+                });
+            });
+
+            connect(upstream, &QTcpSocket::disconnected, this, [clientPtr, upPtr]() {
+                if (clientPtr) clientPtr->disconnectFromHost();
+                if (upPtr) upPtr->deleteLater();
+            });
+            connect(upstream, &QTcpSocket::errorOccurred, this, [clientPtr, upPtr](QAbstractSocket::SocketError) {
+                if (clientPtr) clientPtr->close();
+                if (upPtr) upPtr->deleteLater();
+            });
+            connect(clientPtr, &QTcpSocket::disconnected, this, [upPtr]() {
+                if (upPtr) upPtr->disconnectFromHost();
+            });
+
+            upstream->connectToHost(resolvedIp, port);
+        });
+    });
+}
+
 void DnsEngine::verifyByeDpi(int session, int attempt) {
     if (session != m_sessionCounter || m_connected || !m_byeDpiProc) return;
 
     auto *nam = new QNetworkAccessManager(this);
-    const QNetworkProxy socksProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1", static_cast<quint16>(m_proxyPort));
-    nam->setProxy(socksProxy);
+    const QNetworkProxy httpProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort));
+    nam->setProxy(httpProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.3");
@@ -2788,7 +2976,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
     });
     timeout->start(5000);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt, socksProxy]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, timer, session, attempt, httpProxy]() {
         const qint64 elapsed = timer.elapsed();
         const QString body = QString::fromUtf8(reply->readAll());
         const bool ok = (reply->error() == QNetworkReply::NoError && body.contains("ip="));
@@ -2804,15 +2992,16 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
             m_coloCode = "DPI";
             m_coloCity = trMsg("Doğrudan · 0ms DPI", "Direct · 0ms DPI");
             m_currentLatencyMs = qMax(1, static_cast<int>(elapsed));
-            m_activeProtocolLabel = QString("ByeDPI • TLS Split • WinDivert Yok");
+            m_activeProtocolLabel = QString("ByeDPI • HTTP+DoH • WinDivert Yok");
 
-            m_dohNam->setProxy(socksProxy);
+            // Keep m_dohNam DIRECT (no proxy) so resolveHostViaDoh never loops through our own bridge!
+            m_dohNam->setProxy(QNetworkProxy::NoProxy);
             m_dohNam->clearConnectionCache();
-            m_pingNam->setProxy(socksProxy);
+            m_pingNam->setProxy(httpProxy);
             m_pingNam->clearConnectionCache();
             m_dnsCache.clear();
 
-            applyWindowsSystemProxy(true, true);
+            applyWindowsSystemProxy(true, false);
 
             m_connecting = false;
             m_connected = true;

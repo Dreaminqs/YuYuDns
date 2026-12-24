@@ -9,7 +9,10 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QNetworkAccessManager>
+#include <functional>
+#include <QPointer>
 #include <QUdpSocket>
+#include <QTcpServer>
 #include <QHostAddress>
 
 struct DnsProfile {
@@ -223,6 +226,10 @@ private:
     QString findByeDpiExecutable() const;
     void startByeDpiFlow();
     void stopByeDpiProcess();
+    void startHttpToSocksBridge();
+    void stopHttpToSocksBridge();
+    void handleHttpBridgeClient(class QTcpSocket *client);
+    void resolveHostViaDoh(const QString &host, std::function<void(const QString &ip)> cb);
     void verifyByeDpi(int session, int attempt);
     void applyWindowsSystemProxy(bool enable, bool socksMode = false);
     QString usqueConfigPath() const;
@@ -290,7 +297,13 @@ private:
     QString m_vpnGateError;
     QProcess *m_ovpnProc = nullptr;
     QProcess *m_byeDpiProc = nullptr;
+    QTcpServer *m_httpBridgeServer = nullptr;
     bool m_byeDpiDnsApplied = false;
+    struct HostCacheEntry {
+        QString ip;
+        qint64 expiresAtMs = 0;
+    };
+    QHash<QString, HostCacheEntry> m_dohHostCache;
 
     QString m_customPrimaryIp = "1.1.1.1";
     QString m_customSecondaryIp = "1.0.0.1";
