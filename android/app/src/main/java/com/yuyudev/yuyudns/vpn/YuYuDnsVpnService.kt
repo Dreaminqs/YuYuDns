@@ -16,6 +16,9 @@ import com.yuyudev.yuyudns.R
 import com.yuyudev.yuyudns.dns.DnsWire
 import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -62,6 +66,14 @@ class YuYuDnsVpnService : VpnService() {
     private var keepaliveJob: Job? = null
     private var connectJob: Job? = null
     private val tunWriteLock = Any()
+
+    private val wgBackend by lazy { GoBackend(applicationContext) }
+    private val wgTunnel = object : Tunnel {
+        override fun getName(): String = "YuYuWG"
+        override fun onStateChange(newState: Tunnel.State) {}
+    }
+    @Volatile
+    private var wgActive = false
 
     override fun onCreate() {
         super.onCreate()
@@ -115,6 +127,69 @@ class YuYuDnsVpnService : VpnService() {
 
         connectJob = scope.launch {
             try {
+                if (mode == ConnectionMode.WIREGUARD) {
+                    val wgProf = st.activeWgProfile
+                    if (wgProf == null || !File(wgProf.filePath).exists()) {
+                        failAndStop(
+                            if (isEn) "Import a WireGuard (.conf) country profile first"
+                            else "Önce bir WireGuard (.conf) ülke profili ekleyin"
+                        )
+                        return@launch
+                    }
+                    val countryLabel = YuYuDnsRepository.mapCountryCodeToLabel(wgProf.countryCode, st.language)
+                    YuYuDnsRepository.updateState {
+                        it.copy(
+                            statusText = if (isEn) "Connecting WireGuard ($countryLabel)..."
+                            else "WireGuard bağlanıyor ($countryLabel)..."
+                        )
+                    }
+                    var confText = File(wgProf.filePath).readText()
+                    if (!Regex("""(?im)^\s*DNS\s*=""").containsMatchIn(confText)) {
+                        val dnsIp = profile.primaryIp.trim().ifBlank { "1.1.1.1" }
+                        confText = confText.replaceFirst(
+                            Regex("""(?i)\[Interface\]\r?\n"""),
+                            "[Interface]\nDNS = $dnsIp\n"
+                        )
+                    }
+                    val wgConfig = Config.parse(ByteArrayInputStream(confText.toByteArray(Charsets.UTF_8)))
+                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
+                    wgBackend.setState(wgTunnel, Tunnel.State.UP, wgConfig)
+                    wgActive = true
+
+                    delay(900)
+                    var trace = com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1, "")
+                    repeat(5) {
+                        if (gen != sessionGen.get()) return@launch
+                        val res = YuYuDnsRepository.dohClient.checkDirectTrace()
+                        if (res.warpOn) {
+                            trace = res
+                            return@repeat
+                        }
+                        delay(1200)
+                    }
+                    if (gen != sessionGen.get()) return@launch
+                    if (!trace.warpOn) {
+                        failAndStop(
+                            if (isEn) "WireGuard handshake timed out (check .conf)"
+                            else "WireGuard sunucusundan yanıt alınamadı (.conf kontrol edin)"
+                        )
+                        return@launch
+                    }
+                    val cityLabel = if (trace.loc.isNotEmpty()) {
+                        val c = YuYuDnsRepository.mapCountryCodeToLabel(trace.loc, YuYuDnsRepository.state.value.language)
+                        if (trace.colo.isNotEmpty()) "$c (${trace.colo})" else "$c (${trace.loc})"
+                    } else {
+                        countryLabel
+                    }
+                    onConnectedSuccess(
+                        gen = gen,
+                        exitIp = trace.ip,
+                        coloCity = cityLabel,
+                        latencyMs = trace.latencyMs
+                    )
+                    return@launch
+                }
+
                 if (mode == ConnectionMode.DOH_ONLY) {
                     YuYuDnsRepository.dohClient.setLocalProxyPort(null)
                     openDohOnlyTunInterface()
@@ -414,6 +489,12 @@ class YuYuDnsVpnService : VpnService() {
         uptimeJob?.cancel(); uptimeJob = null
         keepaliveJob?.cancel(); keepaliveJob = null
         tunReaderJob?.cancel(); tunReaderJob = null
+        runCatching {
+            if (wgActive) {
+                wgActive = false
+                wgBackend.setState(wgTunnel, Tunnel.State.DOWN, null)
+            }
+        }
         runCatching {
             if (TProxyService.TProxyIsRunning()) {
                 TProxyService.TProxyStopService()

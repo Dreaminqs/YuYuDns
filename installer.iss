@@ -16,7 +16,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-CloseApplicationsFilter=YuYuDNS.exe,usque.exe,*.dll
+CloseApplicationsFilter=YuYuDNS.exe,usque.exe,wireguard.exe,*.dll
 OutputDir=setup_output
 OutputBaseFilename=YuYuDNS_Setup
 SetupIconFile=assets\app.ico
@@ -38,6 +38,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "build\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\usque.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\wireguard.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -67,6 +68,7 @@ begin
   Result := True;
   Exec('taskkill.exe', '/f /im YuYuDNS.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/f /im usque.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{app}\wireguard.exe'), '/uninstalltunnelservice YuYuWG', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   RegWriteDWordValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyEnable', 0);
   Sleep(400);
 end;

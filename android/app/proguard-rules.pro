@@ -1,5 +1,6 @@
 -keep class com.yuyudev.yuyudns.** { *; }
 -keep class hev.htproxy.TProxyService { *; }
+-keep class com.wireguard.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn javax.annotation.**

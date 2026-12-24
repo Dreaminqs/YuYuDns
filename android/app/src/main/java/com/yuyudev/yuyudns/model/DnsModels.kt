@@ -1,14 +1,23 @@
 package com.yuyudev.yuyudns.model
 
 enum class ConnectionMode(val id: Int) {
-    HTTPS_TCP_443(0), // WARP MASQUE HTTP/2 TCP 443 + Encrypted DoH (works on Eduroam & restricted Wi-Fi)
+    HTTPS_TCP_443(0), // WARP MASQUE HTTP/2 TCP 443 + Full-System TUN
     FAST_QUIC(1),     // WARP MASQUE HTTP/3 UDP 443 + auto-fallback to TCP 443
-    DOH_ONLY(2);      // Pure local TUN Encrypted DoH (0% VPN overhead, keeps real IP for mobile games)
+    DOH_ONLY(2),      // Pure local TUN Encrypted DoH (0% VPN overhead, keeps real IP for mobile games)
+    WIREGUARD(3);     // Official WireGuard GoBackend (.conf country profiles)
 
     companion object {
         fun fromId(id: Int): ConnectionMode = entries.firstOrNull { it.id == id } ?: HTTPS_TCP_443
     }
 }
+
+data class WgProfile(
+    val id: String,
+    val name: String,
+    val countryCode: String,
+    val endpoint: String,
+    val filePath: String
+)
 
 data class DnsProfile(
     val id: String,

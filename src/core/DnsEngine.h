@@ -26,6 +26,14 @@ struct DnsProfile {
     bool blocksAds{false};
 };
 
+struct WgProfile {
+    QString id;
+    QString name;
+    QString countryCode;
+    QString endpoint;
+    QString filePath;
+};
+
 class DnsEngine : public QObject {
     Q_OBJECT
 
@@ -48,6 +56,10 @@ class DnsEngine : public QObject {
     Q_PROPERTY(QString localDohEndpoint READ localDohEndpoint CONSTANT)
     Q_PROPERTY(bool localDohActive READ isLocalDohActive NOTIFY localDohActiveChanged)
     Q_PROPERTY(bool warpBinaryAvailable READ isWarpBinaryAvailable CONSTANT)
+    Q_PROPERTY(bool wireGuardAvailable READ isWireGuardAvailable CONSTANT)
+    Q_PROPERTY(QVariantList wgProfiles READ wgProfiles NOTIFY wgProfilesChanged)
+    Q_PROPERTY(int selectedWgIndex READ selectedWgIndex NOTIFY wgProfilesChanged)
+    Q_PROPERTY(QString selectedWgName READ selectedWgName NOTIFY wgProfilesChanged)
 
     Q_PROPERTY(int selectedProfileIndex READ selectedProfileIndex NOTIFY dnsProfilesChanged)
     Q_PROPERTY(QString selectedProfileName READ selectedProfileName NOTIFY dnsProfilesChanged)
@@ -79,7 +91,8 @@ public:
         ModeEduroamTcpWarp = 0, // WARP HTTP/2 over TCP 443 + Windows System Proxy
         ModeQuickUdpWarp   = 1, // WARP HTTP/3 over UDP 443 QUIC + Windows System Proxy
         ModeLocalDohOnly   = 2, // Local DoH (127.0.0.1:5353) + Local WARP Proxy (127.0.0.1:40808)
-        ModeFullSystemTun  = 3  // Native WinTun Layer-3 Adapter + MASQUE HTTP/2 (TCP 443): Games + All Browsers + DNS
+        ModeFullSystemTun  = 3, // Native WinTun Layer-3 Adapter + MASQUE HTTP/2 (TCP 443): Games + All Browsers + DNS
+        ModeWireGuard      = 4  // WireGuard NT Kernel Tunnel (.conf country profiles)
     };
     Q_ENUM(ConnectionMode)
 
@@ -114,6 +127,11 @@ public:
     QString localDohEndpoint() const { return QString("127.0.0.1:%1").arg(m_dohPort); }
     bool isLocalDohActive() const { return m_localDohActive; }
     bool isWarpBinaryAvailable() const;
+    bool isWireGuardAvailable() const;
+
+    QVariantList wgProfiles() const;
+    int selectedWgIndex() const { return m_selectedWgIndex; }
+    QString selectedWgName() const;
 
     int selectedProfileIndex() const { return m_selectedProfileIndex; }
     QString selectedProfileName() const;
@@ -163,6 +181,9 @@ public:
     Q_INVOKABLE void regenerateWarpIdentity();
     Q_INVOKABLE void chooseCustomLogo();
     Q_INVOKABLE void resetCustomLogo();
+    Q_INVOKABLE void importWireGuardConfigs();
+    Q_INVOKABLE void selectWgProfile(int index);
+    Q_INVOKABLE void deleteWgProfile(int index);
     Q_INVOKABLE void prepareForQuit();
 
 signals:
@@ -184,6 +205,7 @@ signals:
     void customLogoChanged();
     void glassOpacityChanged();
     void darkThemeChanged();
+    void wgProfilesChanged();
 
 private:
     void initProfiles();
@@ -192,7 +214,16 @@ private:
     void recoverDirtyNetworkIfNeeded();
 
     QString findUsqueExecutable() const;
+    QString findWireGuardExecutable() const;
     QString usqueConfigPath() const;
+    QString wgStorageDir() const;
+    void loadWgProfiles();
+    void saveWgProfiles();
+    void startWireGuardTunnel();
+    void stopWireGuardTunnel();
+    void verifyWireGuardDirect(int session, int attempt);
+    static QString detectCountryCode(const QString &nameHint, const QString &confContent);
+    static QString mapCountryCodeToLabel(const QString &cc, const QString &lang);
     void startUsqueFlow(bool forceHttp2Fallback = false);
     void launchForMode(const QString &exePath, const QString &configPath, int session, bool useHttp2);
     void launchUsqueProcess(const QString &exePath, const QString &configPath, int session, bool useHttp2);
@@ -244,6 +275,10 @@ private:
     int m_fastestProfileIndex = -1;
     bool m_benchmarking = false;
     int m_pendingBenchmarks = 0;
+
+    QVector<WgProfile> m_wgProfiles;
+    int m_selectedWgIndex = -1;
+    bool m_wgActive = false;
 
     QString m_customPrimaryIp = "1.1.1.1";
     QString m_customSecondaryIp = "1.0.0.1";

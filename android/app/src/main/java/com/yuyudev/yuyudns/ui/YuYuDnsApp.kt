@@ -2,6 +2,9 @@ package com.yuyudev.yuyudns.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -261,6 +264,25 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
     var showChangelogSheet by remember { mutableStateOf(false) }
     var queryDomain by remember { mutableStateOf("") }
 
+    val wgFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri ->
+            runCatching {
+                var displayName = "wireguard.conf"
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = c.getString(idx) ?: displayName
+                    }
+                }
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: return@runCatching
+                YuYuDnsRepository.importWgConfig(context, displayName, text)
+            }
+        }
+    }
+
     fun triggerUpdate() {
         val upd = state.updateInfo
         if (state.updateDownloading) return
@@ -381,13 +403,37 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
 
                 KurumiModeCard(
                     p = p,
-                    mode = state.connectionMode,
+                    state = state,
                     isEn = isEn,
                     onSelectMode = { newMode ->
                         val wasActive = state.connected || state.connecting
                         YuYuDnsRepository.setConnectionMode(context, newMode)
                         if (wasActive) {
                             YuYuDnsVpnService.start(context)
+                        }
+                    },
+                    onImportWg = { wgFilePicker.launch(arrayOf("*/*")) },
+                    onSelectWg = { idx ->
+                        val wasActive = state.connected || state.connecting
+                        YuYuDnsRepository.selectWgProfile(context, idx)
+                        if (wasActive) {
+                            YuYuDnsVpnService.start(context)
+                        }
+                    },
+                    onDeleteWg = { idx ->
+                        val deletingActive = (state.connected || state.connecting)
+                            && state.connectionMode == ConnectionMode.WIREGUARD
+                            && state.selectedWgIndex == idx
+                        if (deletingActive) {
+                            YuYuDnsVpnService.stop(context)
+                        }
+                        YuYuDnsRepository.deleteWgProfile(context, idx)
+                    },
+                    onOpenProton = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com/downloads"))
+                            )
                         }
                     }
                 )
@@ -1085,10 +1131,15 @@ private fun TelemetryBox(
 @Composable
 private fun KurumiModeCard(
     p: KurumiPalette,
-    mode: ConnectionMode,
+    state: UiState,
     isEn: Boolean,
-    onSelectMode: (ConnectionMode) -> Unit
+    onSelectMode: (ConnectionMode) -> Unit,
+    onImportWg: () -> Unit,
+    onSelectWg: (Int) -> Unit,
+    onDeleteWg: (Int) -> Unit,
+    onOpenProton: () -> Unit
 ) {
+    val mode = state.connectionMode
     StickerCard(p = p, cornerRadius = 24.dp, tiltDeg = -0.6f) {
         Column(
             modifier = Modifier
@@ -1117,23 +1168,24 @@ private fun KurumiModeCard(
 
             val items = listOf(
                 Triple(ConnectionMode.HTTPS_TCP_443, "HTTPS", "TCP 443"),
+                Triple(ConnectionMode.WIREGUARD, "WireGuard", if (isEn) "Country" else "Ülke"),
                 Triple(ConnectionMode.FAST_QUIC, if (isEn) "Fast" else "Hızlı", "QUIC"),
                 Triple(ConnectionMode.DOH_ONLY, if (isEn) "Only" else "Sadece", "DoH")
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items.forEach { (m, title, tag) ->
                     val active = mode == m
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(58.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(if (active) p.modeActiveBg else p.modeIdleBg)
-                            .border(2.dp, p.ink, RoundedCornerShape(18.dp))
+                            .border(2.dp, p.ink, RoundedCornerShape(16.dp))
                             .clickable { onSelectMode(m) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -1142,7 +1194,7 @@ private fun KurumiModeCard(
                             text = title,
                             color = if (active) p.modeActiveFg else p.modeIdleFg,
                             fontFamily = MPlusRounded,
-                            fontSize = 14.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1
                         )
@@ -1150,7 +1202,7 @@ private fun KurumiModeCard(
                             text = tag,
                             color = if (active) p.modeActiveFg else p.muted,
                             fontFamily = DmMonoFont,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             maxLines = 1
                         )
                     }
@@ -1159,9 +1211,13 @@ private fun KurumiModeCard(
 
             val desc = when (mode) {
                 ConnectionMode.HTTPS_TCP_443 -> if (isEn)
-                    "Encrypts DNS and HTTP/HTTPS traffic over TCP 443. Works smoothly even on restricted Wi-Fi."
+                    "Routes all apps (TCP/UDP) through WARP over TCP 443. Works smoothly even on restricted Wi-Fi."
                 else
-                    "DNS ve HTTP/HTTPS trafiğini TCP 443 üzerinden şifreler. Kısıtlı Wi-Fi ağlarında bile sorunsuz çalışır."
+                    "Tüm uygulama trafiğini (TCP/UDP) TCP 443 üzerinden WARP ile şifreler. Kısıtlı Wi-Fi ağlarıyla tam uyumludur."
+                ConnectionMode.WIREGUARD -> if (isEn)
+                    "Connects via your chosen WireGuard (.conf) country profile for foreign exit IP, Roblox & Discord."
+                else
+                    "Seçtiğin ülke profili (.conf) ile yurt dışı WireGuard tüneli kurar. Roblox ve Discord için İstanbul'u atlar."
                 ConnectionMode.FAST_QUIC -> if (isEn)
                     "UDP-based QUIC for lower latency. Great for gaming & streaming; auto-falls back to TCP 443 if blocked."
                 else
@@ -1179,6 +1235,126 @@ private fun KurumiModeCard(
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp
             )
+
+            if (mode == ConnectionMode.WIREGUARD) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (isEn) "COUNTRY PROFILES (.CONF)" else "ÜLKE PROFİLLERİ (.CONF)",
+                            color = p.muted,
+                            fontFamily = MPlusRounded,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.sakura)
+                                .border(2.dp, p.ink, RoundedCornerShape(14.dp))
+                                .clickable { onImportWg() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (isEn) "+ Add .conf" else "+ .conf Ekle",
+                                color = Color(0xFF1B1A1F),
+                                fontFamily = MPlusRounded,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    if (state.wgProfiles.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(p.insetBg)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isEn)
+                                    "No WireGuard profiles yet. Download free NL, RO, PL, US or JP .conf files from ProtonVPN Free and add them here:"
+                                else
+                                    "Henüz WireGuard profili yok. ProtonVPN Free'den ücretsiz Hollanda, Romanya, Polonya, ABD veya Japonya .conf dosyasını indirip buraya ekle:",
+                                color = p.descText,
+                                fontFamily = MPlusRounded,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+                            WavyLinkText(
+                                text = if (isEn) "Get ProtonVPN Free (.conf)" else "ProtonVPN Free (.conf) İndir",
+                                color = p.sakura,
+                                fontSizeSp = 12.5f,
+                                onClick = onOpenProton
+                            )
+                        }
+                    } else {
+                        state.wgProfiles.forEachIndexed { idx, prof ->
+                            val selected = idx == state.selectedWgIndex
+                            val country = YuYuDnsRepository.mapCountryCodeToLabel(prof.countryCode, state.language)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) p.modeActiveBg else p.insetBg)
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) p.ink else p.muted.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .clickable { onSelectWg(idx) }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (selected) p.ink else p.cardBg)
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = prof.countryCode,
+                                        color = if (selected) p.cardBg else p.ink,
+                                        fontFamily = DmMonoFont,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "$country · ${prof.name}",
+                                    color = if (selected) p.modeActiveFg else p.ink,
+                                    fontFamily = MPlusRounded,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onDeleteWg(idx) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "×",
+                                        color = if (selected) p.modeActiveFg else p.muted,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

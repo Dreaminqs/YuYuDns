@@ -168,7 +168,35 @@ class DohClient {
         }.awaitAll()
     }
 
-    data class TraceResult(val warpOn: Boolean, val ip: String, val colo: String, val latencyMs: Int)
+    data class TraceResult(val warpOn: Boolean, val ip: String, val colo: String, val latencyMs: Int, val loc: String = "")
+
+    suspend fun checkDirectTrace(): TraceResult = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("https://www.cloudflare.com/cdn-cgi/trace")
+            .header("User-Agent", "YuYuDNS-Android/1.1.3")
+            .get()
+            .build()
+        val t0 = System.nanoTime()
+        try {
+            directClient.newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                val body = resp.body?.string().orEmpty()
+                val lines = body.lines().associate { line ->
+                    line.substringBefore('=', "") to line.substringAfter('=', "")
+                }
+                val ip = lines["ip"].orEmpty()
+                TraceResult(
+                    warpOn = resp.isSuccessful && ip.isNotEmpty(),
+                    ip = ip,
+                    colo = lines["colo"].orEmpty().uppercase(),
+                    latencyMs = ms,
+                    loc = lines["loc"].orEmpty().uppercase()
+                )
+            }
+        } catch (_: Exception) {
+            TraceResult(false, "", "", -1, "")
+        }
+    }
 
     suspend fun checkCloudflareTrace(viaProxyPort: Int? = null, useSocks: Boolean = true): TraceResult = withContext(Dispatchers.IO) {
         val client = if (viaProxyPort != null) {
