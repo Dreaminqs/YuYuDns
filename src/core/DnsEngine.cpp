@@ -2301,7 +2301,7 @@ void DnsEngine::refreshVpnGateServers() {
 
     auto *nam = new QNetworkAccessManager(this);
     QNetworkRequest req(QUrl("http://www.vpngate.net/api/iphone/"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     QNetworkReply *reply = nam->get(req);
@@ -2561,7 +2561,7 @@ void DnsEngine::verifyVpnGateDirect(int session, int attempt) {
     nam->setProxy(QNetworkProxy::NoProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
 
     QElapsedTimer timer;
     timer.start();
@@ -2793,7 +2793,7 @@ void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const 
         QNetworkRequest req((QUrl(urlStr)));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QNetworkReply *reply = m_dohNam->post(req, wire);
@@ -2825,7 +2825,7 @@ void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const 
                 QNetworkRequest fbReq(QUrl("https://1.1.1.1/dns-query"));
                 fbReq.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
                 fbReq.setRawHeader("Accept", "application/dns-message");
-                fbReq.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+                fbReq.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
                 fbReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
                 QNetworkReply *fbReply = m_dohNam->post(fbReq, wire);
                 QTimer *fbTo = new QTimer(fbReply);
@@ -2979,7 +2979,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
     nam->setProxy(httpProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
 
     QElapsedTimer timer;
     timer.start();
