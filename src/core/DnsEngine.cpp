@@ -2672,33 +2672,12 @@ void DnsEngine::startByeDpiFlow() {
     m_connected = false;
     emit connectionStateChanged();
 
+    // Ensure DoH resolver uses direct HTTPS (TCP 443) without stale proxy
+    m_dohNam->setProxy(QNetworkProxy::NoProxy);
+    m_dohNam->clearConnectionCache();
+
     setStatus(trMsg("Yerel DPI Aşma Başlatılıyor...",
                     "Starting Local DPI Bypass..."));
-
-#ifdef _WIN32
-    // Apply selected clean DNS (1.1.1.1 / AdGuard / Google) on physical adapter so ISP DNS poisoning cannot break ByeDPI
-    if (IsUserAnAdmin()) {
-        PhysicalRouteInfo phys{};
-        if (findBestPhysicalDefaultRoute(phys)) {
-            m_savedPhysGuidStr = QUuid(phys.guid).toString(QUuid::WithBraces);
-            m_savedPhysStaticDns = queryStaticDnsForGuid(phys.guid);
-            const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-            static const QRegularExpression ipv4Re(R"(^\d{1,3}(\.\d{1,3}){3}$)");
-            const QString dns1 = ipv4Re.match(prof.primaryIp.trimmed()).hasMatch() ? prof.primaryIp.trimmed() : "1.1.1.1";
-            const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
-            const QString dnsPair = dns2.isEmpty() ? dns1 : (dns1 + "," + dns2);
-            if (setDnsForGuid(phys.guid, dnsPair)) {
-                m_byeDpiDnsApplied = true;
-                QSettings appCfg("YuYuDev", "YuYuDNS");
-                appCfg.setValue("TunBackup/dirty", true);
-                appCfg.setValue("TunBackup/guid", m_savedPhysGuidStr);
-                appCfg.setValue("TunBackup/prevStaticDns", m_savedPhysStaticDns);
-                appCfg.sync();
-                flushWindowsDnsCacheFast();
-            }
-        }
-    }
-#endif
 
     auto *proc = new QProcess(this);
     m_byeDpiProc = proc;
@@ -2803,43 +2782,83 @@ void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const 
         return;
     }
 
-    // Use a direct QNetworkAccessManager (no proxy) for encrypted HTTPS DoH resolution
+    // Use literal IP HTTPS DoH (https://1.1.1.1/dns-query) for Cloudflare or fallback so Eduroam UDP 53 blocks never break DNS
     const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+    const QString primaryUrl = (prof.id == "cloudflare")
+                                   ? QStringLiteral("https://1.1.1.1/dns-query")
+                                   : prof.dohUrl;
     const QByteArray wire = buildDnsWireQuery(key, static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65535)));
 
-    QNetworkRequest req((QUrl(prof.dohUrl)));
-    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
-    req.setRawHeader("Accept", "application/dns-message");
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
-    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
+    auto sendDoh = [this, key, wire, cb](const QString &urlStr, bool allowFallback) {
+        QNetworkRequest req((QUrl(urlStr)));
+        req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
+        req.setRawHeader("Accept", "application/dns-message");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+        req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
-    QNetworkReply *reply = m_dohNam->post(req, wire);
-    QTimer *to = new QTimer(reply);
-    to->setSingleShot(true);
-    connect(to, &QTimer::timeout, reply, [reply]() {
-        if (reply->isRunning()) reply->abort();
-    });
-    to->start(3500);
+        QNetworkReply *reply = m_dohNam->post(req, wire);
+        QTimer *to = new QTimer(reply);
+        to->setSingleShot(true);
+        connect(to, &QTimer::timeout, reply, [reply]() {
+            if (reply->isRunning()) reply->abort();
+        });
+        to->start(3500);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, key, cb]() {
-        const QByteArray resp = reply->readAll();
-        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const bool ok = (reply->error() == QNetworkReply::NoError && code == 200 && resp.size() >= 12);
-        reply->deleteLater();
+        connect(reply, &QNetworkReply::finished, this, [this, reply, key, wire, cb, allowFallback]() {
+            const QByteArray resp = reply->readAll();
+            const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const bool ok = (reply->error() == QNetworkReply::NoError && code == 200 && resp.size() >= 12);
+            reply->deleteLater();
 
-        if (ok) {
-            const QStringList ips = parseDnsWireARecords(resp);
-            if (!ips.isEmpty()) {
-                const QString ip = ips.first();
-                const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
-                m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
-                cb(ip);
+            if (ok) {
+                const QStringList ips = parseDnsWireARecords(resp);
+                if (!ips.isEmpty()) {
+                    const QString ip = ips.first();
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
+                    m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
+                    cb(ip);
+                    return;
+                }
+            }
+            if (allowFallback) {
+                QNetworkRequest fbReq(QUrl("https://1.1.1.1/dns-query"));
+                fbReq.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
+                fbReq.setRawHeader("Accept", "application/dns-message");
+                fbReq.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.4");
+                fbReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
+                QNetworkReply *fbReply = m_dohNam->post(fbReq, wire);
+                QTimer *fbTo = new QTimer(fbReply);
+                fbTo->setSingleShot(true);
+                connect(fbTo, &QTimer::timeout, fbReply, [fbReply]() {
+                    if (fbReply->isRunning()) fbReply->abort();
+                });
+                fbTo->start(3500);
+                connect(fbReply, &QNetworkReply::finished, this, [this, fbReply, key, cb]() {
+                    const QByteArray fbResp = fbReply->readAll();
+                    const int fbCode = fbReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    const bool fbOk = (fbReply->error() == QNetworkReply::NoError && fbCode == 200 && fbResp.size() >= 12);
+                    fbReply->deleteLater();
+                    if (fbOk) {
+                        const QStringList ips = parseDnsWireARecords(fbResp);
+                        if (!ips.isEmpty()) {
+                            const QString ip = ips.first();
+                            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                            if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
+                            m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
+                            cb(ip);
+                            return;
+                        }
+                    }
+                    cb(key);
+                });
                 return;
             }
-        }
-        cb(key); // fallback to hostname
-    });
+            cb(key);
+        });
+    };
+
+    sendDoh(primaryUrl, primaryUrl != QStringLiteral("https://1.1.1.1/dns-query"));
 }
 
 void DnsEngine::handleHttpBridgeClient(QTcpSocket *client) {
