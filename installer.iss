@@ -1,6 +1,6 @@
 ; YuYuDNS Professional Inno Setup Script
 #define MyAppName "YuYuDNS"
-#define MyAppVersion "1.1.5"
+#define MyAppVersion "1.1.6"
 #define MyAppPublisher "YuYuDev"
 #define MyAppExeName "YuYuDNS.exe"
 
@@ -72,6 +72,7 @@ begin
   Exec('taskkill.exe', '/f /im usque.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/f /im openvpn.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/f /im ciadpi.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  RegWriteDWordValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyEnable', 0);
   Sleep(400);
+  // The killed app could not clean up: put the user's own DNS and proxy settings back before its files are removed
+  Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--restore-network', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

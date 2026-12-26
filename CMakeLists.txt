@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YuYuDNS VERSION 1.1.5 LANGUAGES CXX)
+project(YuYuDNS VERSION 1.1.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,16 @@ qt_add_executable(YuYuDNS
     src/core/TrayManager.cpp
     src/core/UpdateManager.h
     src/core/UpdateManager.cpp
+    src/core/OvpnSanitizer.h
+    src/core/OvpnSanitizer.cpp
+    src/core/UpdateSecurity.h
+    src/core/UpdateSecurity.cpp
+    src/core/HttpProxyBridge.h
+    src/core/HttpProxyBridge.cpp
+    src/core/VpnGateList.h
+    src/core/VpnGateList.cpp
+    src/core/WinProxy.h
+    src/core/WinProxy.cpp
     app.rc
 )
 
@@ -95,4 +105,10 @@ if(MSVC)
         /MANIFEST:EMBED
         "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
     )
+endif()
+
+option(YUYU_BUILD_TESTS "Build unit tests" OFF)
+if(YUYU_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif()

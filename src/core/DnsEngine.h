@@ -12,8 +12,10 @@
 #include <functional>
 #include <QPointer>
 #include <QUdpSocket>
-#include <QTcpServer>
 #include <QHostAddress>
+#include <QSet>
+
+#include "VpnGateList.h"
 
 struct DnsProfile {
     QString id;
@@ -29,18 +31,7 @@ struct DnsProfile {
     bool blocksAds{false};
 };
 
-struct VpnGateServer {
-    QString hostName;
-    QString ip;
-    int port{443};
-    QString countryCode;
-    QString countryName;
-    int pingMs{-1};
-    double speedMbps{0.0};
-    qint64 score{0};
-    QString proto;
-    QString ovpnConfig;
-};
+class HttpProxyBridge;
 
 class DnsEngine : public QObject {
     Q_OBJECT
@@ -228,13 +219,16 @@ private:
     void stopByeDpiProcess();
     void startHttpToSocksBridge();
     void stopHttpToSocksBridge();
-    void handleHttpBridgeClient(class QTcpSocket *client);
+    void postDohQuery(const QString &url, const QByteArray &wire,
+                      std::function<void(bool answered, const QByteArray &response)> done);
     void resolveHostViaDoh(const QString &host, std::function<void(const QString &ip)> cb);
     void verifyByeDpi(int session, int attempt);
     void applyWindowsSystemProxy(bool enable, bool socksMode = false);
     QString usqueConfigPath() const;
     QString vpnGateCachePath() const;
-    void parseVpnGateCsv(const QByteArray &raw);
+    void restartTunnelIfActive();
+    void updateVpnGateServers(QVector<VpnGateServer> servers);
+    void setVpnGatePing(const QString &key, int ms);
     void probeVpnGatePings();
     void startVpnGateTunnel(int retryDepth = 0);
     void stopOpenVpnProcess();
@@ -293,11 +287,13 @@ private:
 
     QVector<VpnGateServer> m_vpnGateServers;
     int m_selectedVpnGateIndex = -1;
+    QSet<QString> m_vpnGateProbed;
     bool m_vpnGateLoading = false;
     QString m_vpnGateError;
     QProcess *m_ovpnProc = nullptr;
     QProcess *m_byeDpiProc = nullptr;
-    QTcpServer *m_httpBridgeServer = nullptr;
+    HttpProxyBridge *m_httpBridge = nullptr;
+    bool m_dohFallbackReported = false;
     bool m_byeDpiDnsApplied = false;
     struct HostCacheEntry {
         QString ip;
@@ -336,6 +332,7 @@ private:
 
     QTimer *m_uptimeTimer = nullptr;
     QTimer *m_keepaliveTimer = nullptr;
+    QTimer *m_restartTimer = nullptr;
     qint64 m_connectedSinceEpochSec = 0;
 
     QUdpSocket *m_dohUdpSocket = nullptr;

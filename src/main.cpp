@@ -9,10 +9,12 @@
 #include <QIcon>
 #include <QTimer>
 #include <cstdlib>
+#include <cstring>
 
 #include "core/DnsEngine.h"
 #include "core/TrayManager.h"
 #include "core/UpdateManager.h"
+#include "core/UpdateSecurity.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -169,6 +171,12 @@ public:
 #endif
 
 int main(int argc, char *argv[]) {
+    // Run by the uninstaller after it has killed the app: undo any DNS, route and proxy changes, then exit
+    if (argc == 2 && std::strcmp(argv[1], "--restore-network") == 0) {
+        DnsEngine::emergencyRestoreSystemProxyStatic();
+        return 0;
+    }
+
 #ifdef _WIN32
     HANDLE hMutex = CreateMutexW(nullptr, FALSE, L"Local\\YuYuDNS_SingleInstance_Mutex");
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -197,7 +205,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("YuYuDNS");
     app.setOrganizationName("YuYuDev");
-    app.setApplicationVersion("1.1.5");
+    app.setApplicationVersion("1.1.6");
 
     QQuickStyle::setStyle("Basic");
 
@@ -247,6 +255,7 @@ int main(int argc, char *argv[]) {
 
     // Silent background update check 3 seconds after launch (same as YuYuInstaller)
     QTimer::singleShot(3000, &updateManager, [&updateManager]() {
+        UpdateSecurity::removeStaleDownloadDirs(UpdateSecurity::programDataPath());
         updateManager.checkForUpdates(true);
     });
 

@@ -16,6 +16,9 @@
 #endif
 
 #include "DnsEngine.h"
+#include "HttpProxyBridge.h"
+#include "OvpnSanitizer.h"
+#include "WinProxy.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -30,7 +33,6 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QTcpServer>
 #include <QTcpSocket>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -208,28 +210,10 @@ static bool hasPhysicalIpv6DefaultRoute() {
     return found;
 }
 
-static void applyWinInetPerConnectionProxy(bool enable, const QString &proxyServer, const QString &proxyBypass, DWORD restoreFlags = PROXY_TYPE_DIRECT) {
-    std::wstring wServer = proxyServer.toStdWString();
-    std::wstring wBypass = proxyBypass.toStdWString();
-
-    INTERNET_PER_CONN_OPTIONW opts[3]{};
-    opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
-    opts[0].Value.dwValue = enable ? (PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY) : restoreFlags;
-
-    opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
-    opts[1].Value.pszValue = const_cast<wchar_t *>(wServer.c_str());
-
-    opts[2].dwOption = INTERNET_PER_CONN_PROXY_BYPASS;
-    opts[2].Value.pszValue = const_cast<wchar_t *>(wBypass.c_str());
-
-    INTERNET_PER_CONN_OPTION_LISTW list{};
-    list.dwSize = sizeof(INTERNET_PER_CONN_OPTION_LISTW);
-    list.pszConnection = nullptr;
-    list.dwOptionCount = 3;
-    list.dwOptionError = 0;
-    list.pOptions = opts;
-
-    InternetSetOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, sizeof(list));
+static void restoreSystemProxyFromBackup(QSettings &appCfg) {
+    WinProxy::apply(WinProxy::loadBackup(appCfg));
+    appCfg.setValue("ProxyBackup/dirty", false);
+    appCfg.sync();
 }
 
 } // namespace
@@ -246,7 +230,7 @@ DnsEngine::DnsEngine(QObject *parent)
     {
         QFile cacheFile(vpnGateCachePath());
         if (cacheFile.open(QIODevice::ReadOnly)) {
-            parseVpnGateCsv(cacheFile.readAll());
+            updateVpnGateServers(VpnGateList::rank(VpnGateList::parseRows(cacheFile.readAll())));
         }
     }
 
@@ -277,6 +261,11 @@ DnsEngine::DnsEngine(QObject *parent)
         }
     });
 
+    m_restartTimer = new QTimer(this);
+    m_restartTimer->setSingleShot(true);
+    m_restartTimer->setInterval(300);
+    connect(m_restartTimer, &QTimer::timeout, this, &DnsEngine::connectTunnel);
+
     startLocalDohServer();
     QTimer::singleShot(150, this, &DnsEngine::refreshSystemAdapterInfo);
 }
@@ -286,6 +275,7 @@ DnsEngine::~DnsEngine() {
 }
 
 void DnsEngine::prepareForQuit() {
+    m_restartTimer->stop();
     stopLocalDohServer();
     stopUsqueProcess();
     stopOpenVpnProcess();
@@ -301,26 +291,7 @@ void DnsEngine::emergencyRestoreSystemProxyStatic() {
     QSettings appCfg("YuYuDev", "YuYuDNS");
 
     if (appCfg.value("ProxyBackup/dirty", false).toBool()) {
-        QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-                          QSettings::NativeFormat);
-        const int prevEnable = appCfg.value("ProxyBackup/prevEnable", 0).toInt();
-        const QString prevServer = appCfg.value("ProxyBackup/prevServer", "").toString();
-        const QString prevOverride = appCfg.value("ProxyBackup/prevOverride", "").toString();
-
-        if (prevEnable == 1 && !prevServer.isEmpty() && !prevServer.contains("127.0.0.1:40808")) {
-            winInet.setValue("ProxyEnable", 1);
-            winInet.setValue("ProxyServer", prevServer);
-            if (!prevOverride.isEmpty()) winInet.setValue("ProxyOverride", prevOverride);
-            winInet.sync();
-            applyWinInetPerConnectionProxy(true, prevServer, prevOverride);
-        } else {
-            winInet.setValue("ProxyEnable", 0);
-            winInet.sync();
-            applyWinInetPerConnectionProxy(false, "", "", PROXY_TYPE_DIRECT);
-        }
-
-        appCfg.setValue("ProxyBackup/dirty", false);
-        appCfg.sync();
+        restoreSystemProxyFromBackup(appCfg);
 
         InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
         InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
@@ -561,10 +532,7 @@ void DnsEngine::setConnectionMode(int mode) {
         refreshVpnGateServers();
     }
 
-    if (m_connected) {
-        disconnectTunnel();
-        QTimer::singleShot(250, this, &DnsEngine::connectTunnel);
-    }
+    restartTunnelIfActive();
 }
 
 void DnsEngine::setBypassCampusDomains(bool bypass) {
@@ -678,7 +646,16 @@ void DnsEngine::connectTunnel() {
     }
 }
 
+void DnsEngine::restartTunnelIfActive() {
+    // Also covers an attempt in progress: it was started with the previous settings.
+    // A restart that is still pending will pick up the new settings by itself.
+    if (!m_connected && !m_connecting) return;
+    disconnectTunnel();
+    m_restartTimer->start();
+}
+
 void DnsEngine::disconnectTunnel() {
+    m_restartTimer->stop();
     stopUsqueProcess();
     stopOpenVpnProcess();
     stopByeDpiProcess();
@@ -1103,7 +1080,7 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
     nam->setProxy(QNetworkProxy::NoProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
 
     QElapsedTimer timer;
     timer.start();
@@ -1273,7 +1250,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
     nam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
 
     QElapsedTimer timer;
     timer.start();
@@ -1398,7 +1375,7 @@ void DnsEngine::refreshPing() {
     if (!m_pingNam) return;
 
     QNetworkRequest req(QUrl("https://cp.cloudflare.com/generate_204"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     QElapsedTimer timer;
@@ -1426,29 +1403,14 @@ void DnsEngine::refreshPing() {
 
 void DnsEngine::applyWindowsSystemProxy(bool enable, bool socksMode) {
 #ifdef _WIN32
-    QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-                      QSettings::NativeFormat);
     QSettings appCfg("YuYuDev", "YuYuDNS");
 
-    const QString ourProxy = socksMode
-                                 ? QString("socks=127.0.0.1:%1").arg(m_proxyPort)
-                                 : QString("127.0.0.1:%1").arg(m_proxyPort);
-
     if (enable) {
+        const QString endpoint = localProxyEndpoint();
         if (!appCfg.value("ProxyBackup/dirty", false).toBool()) {
-            const int curEnable = winInet.value("ProxyEnable", 0).toInt();
-            const QString curServer = winInet.value("ProxyServer", "").toString();
-            const QString curOverride = winInet.value("ProxyOverride", "").toString();
-
-            if (!curServer.contains(ourProxy)) {
-                appCfg.setValue("ProxyBackup/prevEnable", curEnable);
-                appCfg.setValue("ProxyBackup/prevServer", curServer);
-                appCfg.setValue("ProxyBackup/prevOverride", curOverride);
-            } else {
-                appCfg.setValue("ProxyBackup/prevEnable", 0);
-                appCfg.setValue("ProxyBackup/prevServer", "");
-                appCfg.setValue("ProxyBackup/prevOverride", "");
-            }
+            ProxySnapshot current;
+            WinProxy::query(current);
+            WinProxy::saveBackup(appCfg, WinProxy::withoutLocalProxy(current, endpoint));
             appCfg.setValue("ProxyBackup/dirty", true);
             appCfg.sync();
         }
@@ -1459,40 +1421,21 @@ void DnsEngine::applyWindowsSystemProxy(bool enable, bool socksMode) {
         }
         overrideList += ";<local>";
 
-        winInet.setValue("ProxyEnable", 1);
-        winInet.setValue("ProxyServer", ourProxy);
-        winInet.setValue("ProxyOverride", overrideList);
-        winInet.sync();
-
-        applyWinInetPerConnectionProxy(true, ourProxy, overrideList);
+        ProxySnapshot ours;
+        ours.flags = ProxySnapshot::Direct | ProxySnapshot::Proxy;
+        ours.server = socksMode ? "socks=" + endpoint : endpoint;
+        ours.bypass = overrideList;
+        WinProxy::apply(ours);
 
         m_systemProxyAppliedByUs = true;
-        notifyWinInetRefresh();
     } else {
-        const int prevEnable = appCfg.value("ProxyBackup/prevEnable", 0).toInt();
-        const QString prevServer = appCfg.value("ProxyBackup/prevServer", "").toString();
-        const QString prevOverride = appCfg.value("ProxyBackup/prevOverride", "").toString();
-
-        if (prevEnable == 1 && !prevServer.isEmpty() && !prevServer.contains(ourProxy)) {
-            winInet.setValue("ProxyEnable", 1);
-            winInet.setValue("ProxyServer", prevServer);
-            if (!prevOverride.isEmpty()) winInet.setValue("ProxyOverride", prevOverride);
-            winInet.sync();
-            applyWinInetPerConnectionProxy(true, prevServer, prevOverride);
-        } else {
-            winInet.setValue("ProxyEnable", 0);
-            winInet.sync();
-            applyWinInetPerConnectionProxy(false, "", "", PROXY_TYPE_DIRECT);
-        }
-
-        appCfg.setValue("ProxyBackup/dirty", false);
-        appCfg.sync();
-
+        restoreSystemProxyFromBackup(appCfg);
         m_systemProxyAppliedByUs = false;
-        notifyWinInetRefresh();
     }
+    notifyWinInetRefresh();
 #else
     Q_UNUSED(enable);
+    Q_UNUSED(socksMode);
 #endif
 }
 
@@ -1519,11 +1462,7 @@ void DnsEngine::selectDnsProfile(int index) {
     saveSettings();
     emit dnsProfilesChanged();
 
-    if (m_connected) {
-        setStatus(trMsg("DNS profili değiştiriliyor...", "Applying new DNS profile to tunnel..."));
-        disconnectTunnel();
-        QTimer::singleShot(250, this, &DnsEngine::connectTunnel);
-    }
+    restartTunnelIfActive();
 }
 
 void DnsEngine::saveCustomDns(const QString &primaryIp, const QString &secondaryIp, const QString &dohUrl) {
@@ -1546,10 +1485,7 @@ void DnsEngine::saveCustomDns(const QString &primaryIp, const QString &secondary
 
     setSystemFeedback(trMsg("Özel DNS & DoH profili kaydedildi.", "Custom DNS & DoH profile saved."), true);
 
-    if (m_connected) {
-        disconnectTunnel();
-        QTimer::singleShot(250, this, &DnsEngine::connectTunnel);
-    }
+    restartTunnelIfActive();
 }
 
 void DnsEngine::runDnsBenchmark() {
@@ -1569,7 +1505,7 @@ void DnsEngine::runDnsBenchmark() {
         QNetworkRequest req(url);
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QElapsedTimer timer;
@@ -1728,7 +1664,7 @@ void DnsEngine::handleLocalDnsPacket() {
         QNetworkRequest req((QUrl(prof.dohUrl)));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QNetworkReply *reply = m_dohNam->post(req, payload);
@@ -1854,7 +1790,7 @@ void DnsEngine::testDohDomain(const QString &domain) {
     QNetworkRequest req((QUrl(prof.dohUrl)));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     req.setRawHeader("Accept", "application/dns-message");
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     QElapsedTimer timer;
@@ -1989,11 +1925,7 @@ void DnsEngine::flushDnsCache() {
 void DnsEngine::emergencyResetProxy() {
     disconnectTunnel();
 #ifdef _WIN32
-    QSettings winInet("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-                      QSettings::NativeFormat);
-    winInet.setValue("ProxyEnable", 0);
-    winInet.sync();
-    applyWinInetPerConnectionProxy(false, "", "", PROXY_TYPE_DIRECT);
+    WinProxy::apply(ProxySnapshot{});
 
     QSettings appCfg("YuYuDev", "YuYuDNS");
     appCfg.setValue("ProxyBackup/dirty", false);
@@ -2006,16 +1938,10 @@ void DnsEngine::emergencyResetProxy() {
 }
 
 void DnsEngine::regenerateWarpIdentity() {
-    const bool wasConnected = m_connected || m_connecting;
-    if (wasConnected) {
-        disconnectTunnel();
-    }
+    restartTunnelIfActive(); // stops the tunnel now, reconnects shortly after the key is gone
     QFile::remove(usqueConfigPath());
     setSystemFeedback(trMsg("Eski WARP anahtarı silindi. Tekrar bağlandığınızda yeni cihaz kimliği oluşturulacak.",
                             "WARP key cleared. A fresh Cloudflare identity will be enrolled on next connect."), true);
-    if (wasConnected) {
-        QTimer::singleShot(350, this, &DnsEngine::connectTunnel);
-    }
 }
 
 void DnsEngine::setShowLogoInOrb(bool show) {
@@ -2192,103 +2118,70 @@ QVariantList DnsEngine::vpnGateServers() const {
     return list;
 }
 
-void DnsEngine::parseVpnGateCsv(const QByteArray &raw) {
-    QVector<VpnGateServer> parsed;
-    const QList<QByteArray> lines = raw.split('\n');
-    for (const QByteArray &rawLine : lines) {
-        const QByteArray line = rawLine.trimmed();
-        if (line.isEmpty() || line.startsWith('*') || line.startsWith('#')) continue;
-        const QList<QByteArray> cols = line.split(',');
-        if (cols.size() < 15) continue;
+void DnsEngine::updateVpnGateServers(QVector<VpnGateServer> servers) {
+    VpnGateList::carryOverPings(servers, m_vpnGateServers);
 
-        const QByteArray b64 = cols[14].trimmed();
-        if (b64.isEmpty()) continue;
-        const QString ovpn = QString::fromUtf8(QByteArray::fromBase64(b64));
-        if (!ovpn.contains("remote ", Qt::CaseInsensitive)) continue;
-
-        VpnGateServer s;
-        s.hostName = QString::fromUtf8(cols[0]).trimmed();
-        s.ip = QString::fromUtf8(cols[1]).trimmed();
-        s.score = cols[2].trimmed().toLongLong();
-        s.pingMs = -1; // Measured directly from user's PC via TCP probe (CSV ping is from Japan)
-        s.speedMbps = cols[4].trimmed().toDouble() / 1000000.0;
-        s.countryName = QString::fromUtf8(cols[5]).trimmed();
-        s.countryCode = QString::fromUtf8(cols[6]).trimmed().toUpper();
-        if (s.countryCode.isEmpty()) s.countryCode = "VP";
-        s.proto = ovpn.contains(QRegularExpression(R"((?im)^\s*proto\s+tcp)")) ? QStringLiteral("TCP") : QStringLiteral("UDP");
-        static const QRegularExpression remRe(R"((?im)^\s*remote\s+\S+\s+(\d+))");
-        const auto remMatch = remRe.match(ovpn);
-        s.port = remMatch.hasMatch() ? remMatch.captured(1).toInt() : 443;
-        s.ovpnConfig = ovpn;
-        parsed.push_back(s);
+    // Follow the selected server itself; its position in the list changes with every refresh
+    int selected = -1;
+    if (m_selectedVpnGateIndex >= 0 && m_selectedVpnGateIndex < m_vpnGateServers.size()) {
+        const VpnGateServer current = m_vpnGateServers[m_selectedVpnGateIndex];
+        selected = VpnGateList::indexOf(servers, current.key());
+        const bool inUse = m_connectionMode == ModeVpnGate && (m_connected || m_connecting);
+        if (selected < 0 && inUse) {
+            servers.push_back(current);
+            selected = servers.size() - 1;
+        }
     }
+    if (selected < 0 && !servers.isEmpty()) selected = 0;
 
-    // Prefer TCP (works on UDP-restricted networks), then highest score & speed
-    std::sort(parsed.begin(), parsed.end(), [](const VpnGateServer &a, const VpnGateServer &b) {
-        const bool aTcp = (a.proto == "TCP");
-        const bool bTcp = (b.proto == "TCP");
-        if (aTcp != bTcp) return aTcp > bTcp;
-        if (a.score != b.score) return a.score > b.score;
-        return a.speedMbps > b.speedMbps;
-    });
-
-    // Keep up to 4 best servers per country so every country stays visible
-    QHash<QString, int> perCountry;
-    QVector<VpnGateServer> balanced;
-    for (const auto &s : parsed) {
-        if (perCountry[s.countryCode] >= 4) continue;
-        perCountry[s.countryCode]++;
-        balanced.push_back(s);
-        if (balanced.size() >= 40) break;
-    }
-
-    m_vpnGateServers = balanced;
-    if (m_vpnGateServers.isEmpty()) {
-        m_selectedVpnGateIndex = -1;
-    } else if (m_selectedVpnGateIndex < 0 || m_selectedVpnGateIndex >= m_vpnGateServers.size()) {
-        m_selectedVpnGateIndex = 0;
-    }
+    m_vpnGateServers = servers;
+    m_selectedVpnGateIndex = selected;
     emit vpnGateChanged();
     probeVpnGatePings();
 }
 
+void DnsEngine::setVpnGatePing(const QString &key, int ms) {
+    const int i = VpnGateList::indexOf(m_vpnGateServers, key);
+    if (i < 0 || m_vpnGateServers[i].pingMs == ms) return;
+    m_vpnGateServers[i].pingMs = ms;
+    emit vpnGateChanged();
+}
+
 void DnsEngine::probeVpnGatePings() {
-    for (int i = 0; i < m_vpnGateServers.size(); ++i) {
-        const QString ip = m_vpnGateServers[i].ip;
-        const int port = m_vpnGateServers[i].port > 0 ? m_vpnGateServers[i].port : 443;
-        const QString hostKey = m_vpnGateServers[i].hostName;
-        if (m_vpnGateServers[i].proto != "TCP") continue;
+    for (const VpnGateServer &server : std::as_const(m_vpnGateServers)) {
+        const QString key = server.key();
+        if (server.proto != "TCP" || m_vpnGateProbed.contains(key)) continue;
+        m_vpnGateProbed.insert(key);
 
         auto *sock = new QTcpSocket(this);
-        auto timer = std::make_shared<QElapsedTimer>();
-        timer->start();
+        sock->setProxy(QNetworkProxy::NoProxy); // measure the real distance; a slow PAC lookup would also freeze the UI
+        QElapsedTimer timer;
+        timer.start();
 
         QTimer *to = new QTimer(sock);
         to->setSingleShot(true);
-        connect(to, &QTimer::timeout, sock, [sock]() {
+        connect(to, &QTimer::timeout, this, [this, sock, key]() {
+            sock->disconnect(this);
             sock->abort();
             sock->deleteLater();
+            setVpnGatePing(key, -1);
         });
         to->start(1800);
 
-        connect(sock, &QTcpSocket::connected, this, [this, sock, to, timer, ip, hostKey]() {
+        connect(sock, &QTcpSocket::connected, this, [this, sock, to, timer, key]() {
             to->stop();
-            const int ms = qMax(1, static_cast<int>(timer->elapsed()));
+            const int ms = qMax(1, static_cast<int>(timer.elapsed()));
+            sock->disconnect(this);
             sock->abort();
             sock->deleteLater();
-            for (auto &s : m_vpnGateServers) {
-                if (s.ip == ip && s.hostName == hostKey) {
-                    s.pingMs = ms;
-                    emit vpnGateChanged();
-                    break;
-                }
-            }
+            setVpnGatePing(key, ms);
         });
-        connect(sock, &QTcpSocket::errorOccurred, sock, [sock, to]() {
+        connect(sock, &QTcpSocket::errorOccurred, this, [this, sock, to, key]() {
             to->stop();
             sock->deleteLater();
+            setVpnGatePing(key, -1);
         });
-        sock->connectToHost(ip, static_cast<quint16>(port));
+        sock->connectToHost(server.ip, static_cast<quint16>(server.port));
     }
 }
 
@@ -2296,27 +2189,41 @@ void DnsEngine::refreshVpnGateServers() {
     if (m_vpnGateLoading) return;
 
     m_vpnGateLoading = true;
+    m_vpnGateProbed.clear(); // measure every server once per refresh
     m_vpnGateError.clear();
     emit vpnGateChanged();
 
     auto *nam = new QNetworkAccessManager(this);
     QNetworkRequest req(QUrl("http://www.vpngate.net/api/iphone/"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     QNetworkReply *reply = nam->get(req);
-    auto buf = std::make_shared<QByteArray>();
+    struct Download {
+        QByteArray buf;
+        qsizetype parsedBytes = 0;
+        QVector<VpnGateServer> rows;
+
+        // Parses only complete lines that were not parsed before
+        bool parseNew() {
+            const qsizetype end = buf.lastIndexOf('\n') + 1;
+            if (end <= parsedBytes) return false;
+            const auto fresh = VpnGateList::parseRows(buf.mid(parsedBytes, end - parsedBytes));
+            parsedBytes = end;
+            rows += fresh;
+            return !fresh.isEmpty();
+        }
+    };
+    auto dl = std::make_shared<Download>();
+    const bool showProgressively = m_vpnGateServers.isEmpty();
 
     // Stream incrementally so countries appear in 3-5 seconds and partial data is NEVER discarded on timeout
-    connect(reply, &QNetworkReply::readyRead, this, [this, reply, buf]() {
-        buf->append(reply->readAll());
-        const int lastNl = buf->lastIndexOf('\n');
-        if (lastNl > 400) {
-            parseVpnGateCsv(buf->left(lastNl));
-            if (m_vpnGateServers.size() >= 28) {
-                reply->abort();
-            }
-        }
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, dl, showProgressively]() {
+        dl->buf.append(reply->readAll());
+        if (!dl->parseNew()) return;
+        const auto ranked = VpnGateList::rank(dl->rows);
+        if (showProgressively) updateVpnGateServers(ranked);
+        if (ranked.size() >= 28) reply->abort();
     });
 
     QTimer *timeout = new QTimer(reply);
@@ -2326,30 +2233,27 @@ void DnsEngine::refreshVpnGateServers() {
     });
     timeout->start(35000);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, buf]() {
-        buf->append(reply->readAll());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, nam, dl]() {
         const QString errStr = reply->errorString();
         const bool netOk = (reply->error() == QNetworkReply::NoError);
+        if (netOk) dl->buf.append(reply->readAll() + '\n'); // the last line may lack its newline
+        dl->parseNew();
         reply->deleteLater();
         nam->deleteLater();
 
         m_vpnGateLoading = false;
-        if (buf->size() > 200) {
-            parseVpnGateCsv(*buf);
-            if (!m_vpnGateServers.isEmpty()) {
-                QFile cf(vpnGateCachePath());
-                if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                    cf.write(*buf);
-                }
-                m_vpnGateError.clear();
-                emit vpnGateChanged();
-                return;
+        if (!dl->rows.isEmpty()) {
+            updateVpnGateServers(VpnGateList::rank(dl->rows));
+            QFile cf(vpnGateCachePath());
+            if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                cf.write(dl->buf.left(dl->parsedBytes));
             }
+            return;
         }
 
         if (!netOk) {
             m_vpnGateError = trMsg("VPN Gate listesi alınamadı: ", "Could not fetch VPN Gate list: ") + errStr;
-        } else if (m_vpnGateServers.isEmpty()) {
+        } else {
             m_vpnGateError = trMsg("Sunucu listesi çözümlenemedi.", "Failed to parse server list.");
         }
         emit vpnGateChanged();
@@ -2366,10 +2270,7 @@ void DnsEngine::selectVpnGateServer(int index) {
     if (idxChanged) emit vpnGateChanged();
     if (modeChanged) emit connectionModeChanged();
 
-    if (m_connected && (idxChanged || modeChanged)) {
-        disconnectTunnel();
-        QTimer::singleShot(350, this, &DnsEngine::connectTunnel);
-    }
+    if (idxChanged || modeChanged) restartTunnelIfActive();
 }
 
 void DnsEngine::startVpnGateTunnel(int retryDepth) {
@@ -2421,8 +2322,8 @@ void DnsEngine::startVpnGateTunnel(int retryDepth) {
 
     const VpnGateServer srv = m_vpnGateServers[m_selectedVpnGateIndex];
     const DnsProfile &dnsProf = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-    const QString dns1 = dnsProf.primaryIp.trimmed().isEmpty() ? QStringLiteral("1.1.1.1") : dnsProf.primaryIp.trimmed();
-    const QString dns2 = dnsProf.secondaryIp.trimmed().isEmpty() ? QStringLiteral("1.0.0.1") : dnsProf.secondaryIp.trimmed();
+    const QString dns1 = OvpnSanitizer::ipv4OrDefault(dnsProf.primaryIp, "1.1.1.1");
+    const QString dns2 = OvpnSanitizer::ipv4OrDefault(dnsProf.secondaryIp, "1.0.0.1");
 
     QString cfgText = srv.ovpnConfig;
     cfgText += "\n";
@@ -2435,15 +2336,6 @@ void DnsEngine::startVpnGateTunnel(int retryDepth) {
     cfgText += QString("dhcp-option DNS %1\n").arg(dns2);
     cfgText += "block-outside-dns\n";
     cfgText += "connect-retry-max 2\n";
-
-    const QString activeOvpnPath = QDir::toNativeSeparators(QFileInfo(vpnGateCachePath()).absolutePath() + "/active.ovpn");
-    QFile out(activeOvpnPath);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        setStatus(trMsg("OpenVPN yapılandırması yazılamadı.", "Failed to write OpenVPN config."));
-        return;
-    }
-    out.write(cfgText.toUtf8());
-    out.close();
 
     stopOpenVpnProcess();
     const int session = ++m_sessionCounter;
@@ -2504,7 +2396,8 @@ void DnsEngine::startVpnGateTunnel(int retryDepth) {
                 setStatus(trMsg("%1 sunucusu dolu → sıradaki sunucu deneniyor (%2/3)...",
                                 "%1 relay full → trying next server (%2/3)...")
                               .arg(countryLabel, QString::number(retryDepth + 2)));
-                QTimer::singleShot(250, this, [this, retryDepth]() {
+                QTimer::singleShot(250, this, [this, session, retryDepth]() {
+                    if (session != m_sessionCounter) return; // cancelled or restarted meanwhile
                     startVpnGateTunnel(retryDepth + 1);
                 });
                 return;
@@ -2525,7 +2418,10 @@ void DnsEngine::startVpnGateTunnel(int retryDepth) {
         QTimer::singleShot(200, this, &DnsEngine::refreshSystemAdapterInfo);
     });
 
-    proc->start(ovpnExe, {"--config", activeOvpnPath});
+    // Passed over stdin so no unprivileged process can edit it on disk; script-security 1 forbids user scripts
+    proc->start(ovpnExe, {"--config", "stdin", "--script-security", "1"});
+    proc->write(cfgText.toUtf8());
+    proc->closeWriteChannel();
 
     QTimer::singleShot(28000, this, [this, session]() {
         if (session != m_sessionCounter || m_connected || !m_connecting) return;
@@ -2561,7 +2457,7 @@ void DnsEngine::verifyVpnGateDirect(int session, int attempt) {
     nam->setProxy(QNetworkProxy::NoProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
 
     QElapsedTimer timer;
     timer.start();
@@ -2749,25 +2645,50 @@ void DnsEngine::stopByeDpiProcess() {
 
 void DnsEngine::startHttpToSocksBridge() {
     stopHttpToSocksBridge();
-    m_httpBridgeServer = new QTcpServer(this);
-    connect(m_httpBridgeServer, &QTcpServer::newConnection, this, [this]() {
-        while (m_httpBridgeServer && m_httpBridgeServer->hasPendingConnections()) {
-            QTcpSocket *client = m_httpBridgeServer->nextPendingConnection();
-            handleHttpBridgeClient(client);
-        }
-    });
-    m_httpBridgeServer->listen(QHostAddress::LocalHost, static_cast<quint16>(m_proxyPort));
+    m_httpBridge = new HttpProxyBridge(
+        [this](const QString &host, HttpProxyBridge::ResolveCallback done) { resolveHostViaDoh(host, done); },
+        QNetworkProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1", static_cast<quint16>(m_proxyPort + 1)), this);
+    m_httpBridge->listen(static_cast<quint16>(m_proxyPort));
 }
 
 void DnsEngine::stopHttpToSocksBridge() {
-    if (m_httpBridgeServer) {
-        m_httpBridgeServer->close();
-        m_httpBridgeServer->deleteLater();
-        m_httpBridgeServer = nullptr;
+    if (m_httpBridge) {
+        m_httpBridge->close();
+        m_httpBridge->deleteLater();
+        m_httpBridge = nullptr;
     }
     m_dohHostCache.clear();
+    m_dohFallbackReported = false;
 }
 
+void DnsEngine::postDohQuery(const QString &url, const QByteArray &wire,
+                             std::function<void(bool answered, const QByteArray &response)> done) {
+    QNetworkRequest req((QUrl(url)));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
+    req.setRawHeader("Accept", "application/dns-message");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
+
+    QNetworkReply *reply = m_dohNam->post(req, wire);
+    QTimer *timeout = new QTimer(reply);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning()) reply->abort();
+    });
+    timeout->start(3500);
+
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool httpOk = reply->error() == QNetworkReply::NoError && code == 200;
+        const QByteArray resp = httpOk ? reply->readAll() : QByteArray();
+        reply->deleteLater();
+        const bool isDnsResponse = resp.size() >= 12 && (static_cast<quint8>(resp[2]) & 0x80);
+        done(isDnsResponse, resp);
+    });
+}
+
+// Calls cb with an empty string when the name does not resolve; it must never fall back to the system resolver,
+// which would leak the name in plain text.
 void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const QString &ip)> cb) {
     QHostAddress literalAddr;
     if (literalAddr.setAddress(host)) {
@@ -2775,198 +2696,48 @@ void DnsEngine::resolveHostViaDoh(const QString &host, std::function<void(const 
         return;
     }
     const QString key = host.trimmed().toLower();
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-    auto it = m_dohHostCache.find(key);
-    if (it != m_dohHostCache.end() && nowMs < it->expiresAtMs) {
+    const auto it = m_dohHostCache.constFind(key);
+    if (it != m_dohHostCache.constEnd() && QDateTime::currentMSecsSinceEpoch() < it->expiresAtMs) {
         cb(it->ip);
         return;
     }
 
-    // Use literal IP HTTPS DoH (https://1.1.1.1/dns-query) for Cloudflare or fallback so Eduroam UDP 53 blocks never break DNS
-    const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
-    const QString primaryUrl = (prof.id == "cloudflare")
-                                   ? QStringLiteral("https://1.1.1.1/dns-query")
-                                   : prof.dohUrl;
-    const QByteArray wire = buildDnsWireQuery(key, static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65535)));
-
-    auto sendDoh = [this, key, wire, cb](const QString &urlStr, bool allowFallback) {
-        QNetworkRequest req((QUrl(urlStr)));
-        req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
-        req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
-        req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
-
-        QNetworkReply *reply = m_dohNam->post(req, wire);
-        QTimer *to = new QTimer(reply);
-        to->setSingleShot(true);
-        connect(to, &QTimer::timeout, reply, [reply]() {
-            if (reply->isRunning()) reply->abort();
-        });
-        to->start(3500);
-
-        connect(reply, &QNetworkReply::finished, this, [this, reply, key, wire, cb, allowFallback]() {
-            const QByteArray resp = reply->readAll();
-            const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const bool ok = (reply->error() == QNetworkReply::NoError && code == 200 && resp.size() >= 12);
-            reply->deleteLater();
-
-            if (ok) {
-                const QStringList ips = parseDnsWireARecords(resp);
-                if (!ips.isEmpty()) {
-                    const QString ip = ips.first();
-                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                    if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
-                    m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
-                    cb(ip);
-                    return;
-                }
-            }
-            if (allowFallback) {
-                QNetworkRequest fbReq(QUrl("https://1.1.1.1/dns-query"));
-                fbReq.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
-                fbReq.setRawHeader("Accept", "application/dns-message");
-                fbReq.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
-                fbReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
-                QNetworkReply *fbReply = m_dohNam->post(fbReq, wire);
-                QTimer *fbTo = new QTimer(fbReply);
-                fbTo->setSingleShot(true);
-                connect(fbTo, &QTimer::timeout, fbReply, [fbReply]() {
-                    if (fbReply->isRunning()) fbReply->abort();
-                });
-                fbTo->start(3500);
-                connect(fbReply, &QNetworkReply::finished, this, [this, fbReply, key, cb]() {
-                    const QByteArray fbResp = fbReply->readAll();
-                    const int fbCode = fbReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                    const bool fbOk = (fbReply->error() == QNetworkReply::NoError && fbCode == 200 && fbResp.size() >= 12);
-                    fbReply->deleteLater();
-                    if (fbOk) {
-                        const QStringList ips = parseDnsWireARecords(fbResp);
-                        if (!ips.isEmpty()) {
-                            const QString ip = ips.first();
-                            const qint64 now = QDateTime::currentMSecsSinceEpoch();
-                            if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
-                            m_dohHostCache.insert(key, HostCacheEntry{ip, now + 300000});
-                            cb(ip);
-                            return;
-                        }
-                    }
-                    cb(key);
-                });
-                return;
-            }
-            cb(key);
-        });
+    const auto deliver = [this, key, cb](const QByteArray &resp) {
+        QStringList ips = parseDnsWireARecords(resp);
+        ips.removeAll("0.0.0.0"); // how filtering resolvers answer for a blocked name
+        if (ips.isEmpty()) {
+            cb(QString());
+            return;
+        }
+        if (m_dohHostCache.size() > 512) m_dohHostCache.clear();
+        m_dohHostCache.insert(key, HostCacheEntry{ips.first(), QDateTime::currentMSecsSinceEpoch() + 300000});
+        cb(ips.first());
     };
 
-    sendDoh(primaryUrl, primaryUrl != QStringLiteral("https://1.1.1.1/dns-query"));
-}
+    // Use literal IP HTTPS DoH (https://1.1.1.1/dns-query) for Cloudflare or fallback so Eduroam UDP 53 blocks never break DNS
+    static const QString cloudflareUrl = QStringLiteral("https://1.1.1.1/dns-query");
+    const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
+    const QString primaryUrl = (prof.id == "cloudflare") ? cloudflareUrl : prof.dohUrl;
+    const QByteArray wire = buildDnsWireQuery(key, static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65535)));
 
-void DnsEngine::handleHttpBridgeClient(QTcpSocket *client) {
-    if (!client) return;
-    auto reqBuf = std::make_shared<QByteArray>();
-    auto handled = std::make_shared<bool>(false);
-
-    connect(client, &QTcpSocket::disconnected, client, &QObject::deleteLater);
-
-    connect(client, &QTcpSocket::readyRead, this, [this, client, reqBuf, handled]() {
-        if (*handled) return;
-        reqBuf->append(client->readAll());
-        const int headerEnd = reqBuf->indexOf("\r\n\r\n");
-        if (headerEnd < 0) {
-            if (reqBuf->size() > 16384) client->close();
+    postDohQuery(primaryUrl, wire, [this, wire, cb, deliver, primaryUrl, profName = prof.name](bool answered, const QByteArray &resp) {
+        // Any DNS answer from the selected resolver is final, including "blocked" and "does not exist"
+        if (answered) {
+            deliver(resp);
             return;
         }
-        *handled = true;
-
-        const QByteArray headerBlock = reqBuf->left(headerEnd);
-        const QByteArray trailing = reqBuf->mid(headerEnd + 4);
-        const QList<QByteArray> lines = headerBlock.split('\n');
-        if (lines.isEmpty()) {
-            client->close();
+        if (primaryUrl == cloudflareUrl) {
+            cb(QString());
             return;
         }
-        const QList<QByteArray> parts = lines.first().trimmed().split(' ');
-        if (parts.size() < 2) {
-            client->close();
-            return;
+        if (!m_dohFallbackReported) {
+            m_dohFallbackReported = true;
+            setSystemFeedback(trMsg("%1 yanıt vermiyor • Sorgular Cloudflare ile çözülüyor.",
+                                    "%1 is unreachable • Queries are being resolved by Cloudflare.").arg(profName), false);
         }
-
-        const QByteArray method = parts[0].toUpper();
-        const QString target = QString::fromLatin1(parts[1]);
-        QString host;
-        quint16 port = 443;
-        bool isConnect = (method == "CONNECT");
-        QByteArray plainForwardData;
-
-        if (isConnect) {
-            const int colon = target.lastIndexOf(':');
-            if (colon > 0) {
-                host = target.left(colon);
-                port = static_cast<quint16>(target.mid(colon + 1).toUShort());
-                if (port == 0) port = 443;
-            } else {
-                host = target;
-                port = 443;
-            }
-        } else {
-            const QUrl u(target);
-            host = u.host();
-            port = static_cast<quint16>(u.port(80));
-            if (host.isEmpty()) {
-                client->close();
-                return;
-            }
-            QString path = u.path(QUrl::FullyEncoded);
-            if (path.isEmpty()) path = "/";
-            if (u.hasQuery()) path += "?" + u.query(QUrl::FullyEncoded);
-            QByteArray firstLine = method + " " + path.toLatin1() + " " + (parts.size() >= 3 ? parts[2] : QByteArray("HTTP/1.1"));
-            plainForwardData = firstLine + "\r\n";
-            for (int i = 1; i < lines.size(); ++i) {
-                const QByteArray ln = lines[i].trimmed();
-                if (ln.toLower().startsWith("proxy-connection:")) continue;
-                plainForwardData += ln + "\r\n";
-            }
-            plainForwardData += "\r\n" + trailing;
-        }
-
-        QPointer<QTcpSocket> clientPtr(client);
-        resolveHostViaDoh(host, [this, clientPtr, port, isConnect, trailing, plainForwardData](const QString &resolvedIp) {
-            if (!clientPtr || clientPtr->state() != QAbstractSocket::ConnectedState) return;
-
-            auto *upstream = new QTcpSocket(this);
-            upstream->setProxy(QNetworkProxy(QNetworkProxy::Socks5Proxy, "127.0.0.1", static_cast<quint16>(m_proxyPort + 1)));
-
-            QPointer<QTcpSocket> upPtr(upstream);
-            connect(upstream, &QTcpSocket::connected, this, [clientPtr, upPtr, isConnect, trailing, plainForwardData]() {
-                if (!clientPtr || !upPtr) return;
-                if (isConnect) {
-                    clientPtr->write("HTTP/1.1 200 Connection Established\r\n\r\n");
-                    if (!trailing.isEmpty()) upPtr->write(trailing);
-                } else {
-                    upPtr->write(plainForwardData);
-                }
-
-                QObject::connect(clientPtr, &QTcpSocket::readyRead, upPtr, [clientPtr, upPtr]() {
-                    if (clientPtr && upPtr) upPtr->write(clientPtr->readAll());
-                });
-                QObject::connect(upPtr, &QTcpSocket::readyRead, clientPtr, [clientPtr, upPtr]() {
-                    if (clientPtr && upPtr) clientPtr->write(upPtr->readAll());
-                });
-            });
-
-            connect(upstream, &QTcpSocket::disconnected, this, [clientPtr, upPtr]() {
-                if (clientPtr) clientPtr->disconnectFromHost();
-                if (upPtr) upPtr->deleteLater();
-            });
-            connect(upstream, &QTcpSocket::errorOccurred, this, [clientPtr, upPtr](QAbstractSocket::SocketError) {
-                if (clientPtr) clientPtr->close();
-                if (upPtr) upPtr->deleteLater();
-            });
-            connect(clientPtr, &QTcpSocket::disconnected, this, [upPtr]() {
-                if (upPtr) upPtr->disconnectFromHost();
-            });
-
-            upstream->connectToHost(resolvedIp, port);
+        postDohQuery(cloudflareUrl, wire, [cb, deliver](bool fbAnswered, const QByteArray &fbResp) {
+            if (fbAnswered) deliver(fbResp);
+            else cb(QString());
         });
     });
 }
@@ -2979,7 +2750,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
     nam->setProxy(httpProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.5");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6");
 
     QElapsedTimer timer;
     timer.start();

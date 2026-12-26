@@ -1,15 +1,16 @@
 #include "UpdateManager.h"
+#include "UpdateSecurity.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -17,22 +18,23 @@
 UpdateManager::UpdateManager(QObject *parent)
     : QObject(parent)
 {
-    m_tempFilePath = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/YuYuDNS_Setup.exe";
     loadCachedChangelog();
 }
 
 UpdateManager::~UpdateManager() {
     cancelDownload();
-    if (m_checkReply) {
-        m_checkReply->abort();
-        m_checkReply->deleteLater();
-        m_checkReply = nullptr;
-    }
-    if (m_changelogReply) {
-        m_changelogReply->abort();
-        m_changelogReply->deleteLater();
-        m_changelogReply = nullptr;
-    }
+    abortReply(m_checkReply);
+    abortReply(m_changelogReply);
+}
+
+void UpdateManager::abortReply(QNetworkReply *&reply) {
+    if (!reply) return;
+    QNetworkReply *r = reply;
+    reply = nullptr;
+    // abort() emits finished() synchronously; our handlers must not run for a reply we are discarding
+    r->disconnect();
+    r->abort();
+    r->deleteLater();
 }
 
 void UpdateManager::checkForUpdates(bool silent) {
@@ -46,15 +48,11 @@ void UpdateManager::checkForUpdates(bool silent) {
     emit statusMessageChanged();
 
     QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6 (Windows NT 10.0; Win64; x64)");
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
-    if (m_checkReply) {
-        m_checkReply->abort();
-        m_checkReply->deleteLater();
-    }
-
+    abortReply(m_checkReply);
     m_checkReply = m_netManager.get(req);
     connect(m_checkReply, &QNetworkReply::finished, this, &UpdateManager::onCheckReplyFinished);
 }
@@ -86,13 +84,18 @@ void UpdateManager::onCheckReplyFinished() {
     m_checkReply->deleteLater();
     m_checkReply = nullptr;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(data);
-    if (!doc.isObject()) {
+    if (!applyReleaseJson(data)) {
         m_statusMessage = "Geçersiz güncelleme yanıtı.";
         emit statusMessageChanged();
         emit updateCheckFinished(false, m_currentVersion, m_isSilentCheck);
         return;
     }
+    emit updateCheckFinished(m_updateAvailable, m_latestVersion, m_isSilentCheck);
+}
+
+bool UpdateManager::applyReleaseJson(const QByteArray &data) {
+    const QJsonDocument doc = QJsonDocument::fromJson(data);
+    if (!doc.isObject()) return false;
 
     const QJsonObject rootObj = doc.object();
     const QString tagName = rootObj.value("tag_name").toString().trimmed();
@@ -100,11 +103,13 @@ void UpdateManager::onCheckReplyFinished() {
     const QJsonArray assets = rootObj.value("assets").toArray();
 
     QString foundDownloadUrl;
+    QString foundDigest;
     for (const auto &val : assets) {
         const QJsonObject asset = val.toObject();
         const QString name = asset.value("name").toString();
         if (name.endsWith(".exe", Qt::CaseInsensitive)) {
             foundDownloadUrl = asset.value("browser_download_url").toString();
+            foundDigest = asset.value("digest").toString();
             if (name.contains("Setup", Qt::CaseInsensitive)) {
                 break;
             }
@@ -118,6 +123,7 @@ void UpdateManager::onCheckReplyFinished() {
     emit releaseNotesChanged();
 
     m_downloadUrl = foundDownloadUrl;
+    m_expectedSha256 = UpdateSecurity::sha256FromDigest(foundDigest);
     emit downloadUrlChanged();
 
     if (isNewerVersion(tagName, m_currentVersion)) {
@@ -130,7 +136,20 @@ void UpdateManager::onCheckReplyFinished() {
 
     emit updateAvailableChanged();
     emit statusMessageChanged();
-    emit updateCheckFinished(m_updateAvailable, m_latestVersion, m_isSilentCheck);
+    return true;
+}
+
+QString UpdateManager::createDownloadDir() {
+    return UpdateSecurity::createAdminOnlyDir(UpdateSecurity::programDataPath());
+}
+
+bool UpdateManager::launchInstaller(const QString &path) {
+    return QProcess::startDetached(QDir::toNativeSeparators(path), {
+        "/VERYSILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/CLOSEAPPLICATIONS"
+    });
 }
 
 bool UpdateManager::isNewerVersion(const QString &latestStr, const QString &currentStr) {
@@ -161,9 +180,19 @@ void UpdateManager::startDownloadAndInstall() {
         return;
     }
 
-    if (QFile::exists(m_tempFilePath)) {
-        QFile::remove(m_tempFilePath);
+    if (m_expectedSha256.isEmpty()) {
+        m_statusMessage = "Güncelleme doğrulanamıyor: sürümde SHA-256 özeti yok.";
+        emit statusMessageChanged();
+        return;
     }
+
+    const QString downloadDir = createDownloadDir();
+    if (downloadDir.isEmpty()) {
+        m_statusMessage = "Güvenli indirme klasörü oluşturulamadı.";
+        emit statusMessageChanged();
+        return;
+    }
+    m_tempFilePath = downloadDir + "/YuYuDNS_Setup.exe";
 
     m_tempFile = new QFile(m_tempFilePath, this);
     if (!m_tempFile->open(QIODevice::WriteOnly)) {
@@ -171,6 +200,7 @@ void UpdateManager::startDownloadAndInstall() {
         emit statusMessageChanged();
         delete m_tempFile;
         m_tempFile = nullptr;
+        removeDownloadedFile();
         return;
     }
 
@@ -183,7 +213,7 @@ void UpdateManager::startDownloadAndInstall() {
     emit statusMessageChanged();
 
     QNetworkRequest req((QUrl(m_downloadUrl)));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6 (Windows NT 10.0; Win64; x64)");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     m_downloadReply = m_netManager.get(req);
@@ -217,10 +247,10 @@ void UpdateManager::onDownloadFinished() {
     if (m_downloadReply->error() == QNetworkReply::NoError && m_tempFile) {
         m_tempFile->flush();
         m_tempFile->close();
-        if (m_tempFile->size() > 1024 * 500) {
+        if (UpdateSecurity::fileMatchesSha256(m_tempFilePath, m_expectedSha256)) {
             success = true;
         } else {
-            errString = "İndirilen kurulum dosyası bozuk veya eksik.";
+            errString = "Kurulum dosyasının SHA-256 özeti yayımlananla eşleşmiyor.";
         }
     } else {
         errString = m_downloadReply->errorString();
@@ -251,26 +281,20 @@ void UpdateManager::onDownloadFinished() {
         // Cleanly tear down active tunnel/proxy before launching installer
         emit requestPrepareForUpdateQuit();
 
-        const QString nativePath = QDir::toNativeSeparators(m_tempFilePath);
-        const QStringList args = {
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CLOSEAPPLICATIONS"
-        };
-
-        if (QProcess::startDetached(nativePath, args)) {
+        if (launchInstaller(m_tempFilePath)) {
+            m_tempFilePath.clear(); // now owned by the running installer; removed on a later start
             QTimer::singleShot(700, []() {
                 QCoreApplication::quit();
             });
         } else {
+            removeDownloadedFile();
             m_installing = false;
             emit installingChanged();
             m_statusMessage = "Kurulum dosyası başlatılamadı.";
             emit statusMessageChanged();
         }
     } else {
-        if (QFile::exists(m_tempFilePath)) QFile::remove(m_tempFilePath);
+        removeDownloadedFile();
         m_statusMessage = "İndirme başarısız: " + errString;
         emit statusMessageChanged();
         emit updateDownloadFinished(false, errString);
@@ -278,19 +302,13 @@ void UpdateManager::onDownloadFinished() {
 }
 
 void UpdateManager::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply);
     if (m_tempFile) {
         m_tempFile->close();
         delete m_tempFile;
         m_tempFile = nullptr;
     }
-    if (QFile::exists(m_tempFilePath)) {
-        QFile::remove(m_tempFilePath);
-    }
+    removeDownloadedFile();
     if (m_downloading) {
         m_downloading = false;
         m_downloadProgress = 0;
@@ -299,6 +317,13 @@ void UpdateManager::cancelDownload() {
         emit downloadProgressChanged();
         emit statusMessageChanged();
     }
+}
+
+void UpdateManager::removeDownloadedFile() {
+    if (m_tempFilePath.isEmpty()) return;
+    QFile::remove(m_tempFilePath);
+    QDir().rmdir(QFileInfo(m_tempFilePath).path());
+    m_tempFilePath.clear();
 }
 
 void UpdateManager::loadCachedChangelog() {
@@ -360,15 +385,11 @@ void UpdateManager::fetchChangelog(bool forceRefresh) {
     emit changelogChanged();
 
     QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.2 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.6 (Windows NT 10.0; Win64; x64)");
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
-    if (m_changelogReply) {
-        m_changelogReply->abort();
-        m_changelogReply->deleteLater();
-    }
-
+    abortReply(m_changelogReply);
     m_changelogReply = m_netManager.get(req);
     connect(m_changelogReply, &QNetworkReply::finished, this, &UpdateManager::onChangelogReplyFinished);
 }

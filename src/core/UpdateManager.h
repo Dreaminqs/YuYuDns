@@ -66,6 +66,12 @@ signals:
     void requestPrepareForUpdateQuit();
     void changelogChanged();
 
+protected:
+    // Reads version, notes, installer URL and its published hash from a GitHub "latest release" response.
+    bool applyReleaseJson(const QByteArray &data);
+    virtual QString createDownloadDir();
+    virtual bool launchInstaller(const QString &path);
+
 private slots:
     void onCheckReplyFinished();
     void onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
@@ -76,6 +82,8 @@ private slots:
 private:
     static bool isNewerVersion(const QString &latest, const QString &current);
     void loadCachedChangelog();
+    void removeDownloadedFile();
+    static void abortReply(QNetworkReply *&reply);
     bool parseCommitsJson(const QByteArray &jsonData);
 
     QNetworkAccessManager m_netManager;
@@ -84,6 +92,7 @@ private:
     QNetworkReply *m_changelogReply = nullptr;
     QFile *m_tempFile = nullptr;
     QString m_tempFilePath;
+    QString m_expectedSha256;
 
     bool m_checking = false;
     bool m_updateAvailable = false;
@@ -92,7 +101,7 @@ private:
     int m_downloadProgress = 0;
     bool m_isSilentCheck = false;
 
-    QString m_currentVersion = "1.1.5";
+    QString m_currentVersion = "1.1.6";
     QString m_latestVersion;
     QString m_releaseNotes;
     QString m_downloadUrl;
