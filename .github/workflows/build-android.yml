@@ -39,10 +39,10 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
-        run: gradle assembleRelease --no-daemon
+        run: gradle testDebugUnitTest assembleRelease --no-daemon
 
       - name: Upload YuYuDNS Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: YuYuDNS-Android-APK
+          name: YuYuDNS-Android-APK-unsigned
           path: android/app/build/outputs/apk/release/*.apk

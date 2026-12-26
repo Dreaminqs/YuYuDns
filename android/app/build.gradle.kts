@@ -12,8 +12,8 @@ android {
         applicationId = "com.yuyudev.yuyudns"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.5"
+        versionCode = 5
+        versionName = "1.1.6"
     }
 
     splits {
@@ -33,7 +33,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            // Left unsigned on purpose: android/build-release.ps1 signs with the permanent key
         }
         debug {
             isMinifyEnabled = false
@@ -75,4 +75,5 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
 }

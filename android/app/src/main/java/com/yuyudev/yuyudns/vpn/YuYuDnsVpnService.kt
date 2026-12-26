@@ -14,7 +14,9 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import com.yuyudev.yuyudns.MainActivity
 import com.yuyudev.yuyudns.R
+import com.yuyudev.yuyudns.dns.CustomDns
 import com.yuyudev.yuyudns.dns.DnsWire
+import com.yuyudev.yuyudns.dns.DohClient.TraceResult
 import com.yuyudev.yuyudns.model.ConnectionMode
 import com.yuyudev.yuyudns.state.YuYuDnsRepository
 import de.blinkt.openvpn.core.ConfigParser
@@ -64,6 +66,7 @@ class YuYuDnsVpnService : VpnService() {
     private val sessionGen = AtomicInteger(0)
 
     private var tunFd: ParcelFileDescriptor? = null
+    @Volatile
     private var usqueProc: Process? = null
     private var tunReaderJob: Job? = null
     private var uptimeJob: Job? = null
@@ -74,7 +77,16 @@ class YuYuDnsVpnService : VpnService() {
     private var ovpnActive = false
     @Volatile
     private var ovpnConnectedSignal = false
+    @Volatile
+    private var ovpnLevel: ConnectionStatus? = null
     private var ovpnStateListener: VpnStatus.StateListener? = null
+    @Volatile
+    private var tunBridgeActive = false
+    @Volatile
+    private var dnsFilter: TunDnsFilter? = null
+    /** Set only while a tunnel is established. */
+    @Volatile
+    private var health: TunnelHealth? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -104,7 +116,9 @@ class YuYuDnsVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        stopShield()
+        val st = YuYuDnsRepository.state.value
+        // After a failure the reason must stay on screen
+        if (st.connected || st.connecting) stopShield() else teardownInternal()
         scope.cancel()
         super.onDestroy()
     }
@@ -129,9 +143,10 @@ class YuYuDnsVpnService : VpnService() {
         connectJob = scope.launch {
             try {
                 if (mode == ConnectionMode.BYEDPI) {
+                    if (!checkDohAddress(gen, isEn)) return@launch
                     val ciadpiBin = File(applicationInfo.nativeLibraryDir, "libciadpi.so")
                     if (!ciadpiBin.exists() || !ciadpiBin.canExecute()) {
-                        failAndStop(if (isEn) "ByeDPI engine not found on this device" else "ByeDPI motoru bu cihazda bulunamadı")
+                        failAndStop(gen, if (isEn) "ByeDPI engine not found on this device" else "ByeDPI motoru bu cihazda bulunamadı")
                         return@launch
                     }
                     YuYuDnsRepository.updateState {
@@ -152,29 +167,31 @@ class YuYuDnsVpnService : VpnService() {
                         "-r", "1+s"
                     ).directory(cfgDir).redirectErrorStream(true).start()
                     usqueProc = proc
-                    scope.launch {
-                        runCatching {
-                            proc.inputStream.bufferedReader().use { r ->
-                                while (isActive && r.readLine() != null) { /* drain */ }
-                            }
-                        }
-                    }
+                    watchEngine(gen, proc)
 
                     delay(500)
-                    if (gen != sessionGen.get() || !proc.isAlive) {
-                        failAndStop(if (isEn) "ByeDPI failed to start" else "ByeDPI başlatılamadı")
+                    if (!proc.isAlive) {
+                        failAndStop(gen, if (isEn) "ByeDPI failed to start" else "ByeDPI başlatılamadı")
                         return@launch
                     }
 
-                    YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT, useSocks = true)
-                    openFullSystemTunInterface(cfgDir, profile.primaryIp, profile.secondaryIp)
-                    val trace = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT, useSocks = true)
+                    YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT, resolveLocally = true)
+                    openFullSystemTunInterface(cfgDir, profile.primaryIp, profile.secondaryIp, dnsOverHttps = true)
+                    val trace = firstWorkingTrace(gen, attempts = 3) {
+                        YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT, resolveLocally = true)
+                    }
                     if (gen != sessionGen.get()) return@launch
+                    if (trace.ip.isEmpty()) {
+                        failAndStop(gen, if (isEn) "DPI bypass started but no traffic gets through" else "DPI aşma başladı ama trafik geçmiyor")
+                        return@launch
+                    }
+                    checkDohAnswers(gen, isEn) ?: return@launch
                     onConnectedSuccess(
                         gen = gen,
-                        exitIp = trace.ip.ifEmpty { if (isEn) "Direct IP" else "Doğrudan IP" },
+                        exitIp = trace.ip,
                         coloCity = if (isEn) "Direct · DPI" else "Doğrudan · DPI",
-                        latencyMs = if (trace.latencyMs > 0) trace.latencyMs else 15
+                        latencyMs = trace.latencyMs,
+                        probe = ::probeDoh
                     )
                     return@launch
                 }
@@ -183,6 +200,7 @@ class YuYuDnsVpnService : VpnService() {
                     val srv = st.activeVpnGateServer
                     if (srv == null) {
                         failAndStop(
+                            gen,
                             if (isEn) "Refresh and pick a country server first"
                             else "Önce canlı ülke listesini yenileyip bir ülke seçin"
                         )
@@ -207,6 +225,8 @@ class YuYuDnsVpnService : VpnService() {
                     vp.mDataCiphers = "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC"
 
                     ovpnConnectedSignal = false
+                    ovpnLevel = null
+                    var replaying = true // addStateListener first repeats the last event of the previous connection
                     val listener = object : VpnStatus.StateListener {
                         override fun updateState(
                             state: String?,
@@ -215,14 +235,21 @@ class YuYuDnsVpnService : VpnService() {
                             level: ConnectionStatus?,
                             intent: Intent?
                         ) {
+                            if (replaying) return
+                            ovpnLevel = level
                             if (level == ConnectionStatus.LEVEL_CONNECTED) {
                                 ovpnConnectedSignal = true
                             }
+                            val h = health ?: return
+                            h.onOpenVpnLevel(level)
+                            // Not from this callback: stopping removes the listener that is being called
+                            scope.launch { syncLink(gen, h) }
                         }
                         override fun setConnectedVPN(uuid: String?) {}
                     }
                     ovpnStateListener = listener
                     VpnStatus.addStateListener(listener)
+                    replaying = false
 
                     YuYuDnsRepository.dohClient.setLocalProxyPort(null)
                     ProfileManager.setTemporaryProfile(applicationContext, vp)
@@ -237,6 +264,7 @@ class YuYuDnsVpnService : VpnService() {
                     if (gen != sessionGen.get()) return@launch
                     if (!ovpnConnectedSignal) {
                         failAndStop(
+                            gen,
                             if (isEn) "Server timed out — try another country server"
                             else "Sunucu yanıt vermedi — listeden başka sunucu deneyin"
                         )
@@ -244,18 +272,16 @@ class YuYuDnsVpnService : VpnService() {
                     }
 
                     delay(600)
-                    var trace = com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1, "")
-                    repeat(4) {
-                        if (gen != sessionGen.get()) return@launch
-                        val res = YuYuDnsRepository.dohClient.checkDirectTrace()
-                        if (res.warpOn) {
-                            trace = res
-                            return@repeat
-                        }
-                        delay(1200)
-                    }
+                    val trace = firstWorkingTrace(gen, attempts = 4) { YuYuDnsRepository.dohClient.checkDirectTrace() }
                     if (gen != sessionGen.get()) return@launch
-                    val exitIp = trace.ip.ifEmpty { srv.ip }
+                    if (trace.ip.isEmpty()) {
+                        failAndStop(
+                            gen,
+                            if (isEn) "Tunnel opened but no traffic gets through — try another server"
+                            else "Tünel açıldı ama trafik geçmiyor — başka sunucu deneyin"
+                        )
+                        return@launch
+                    }
                     val cityLabel = if (trace.loc.isNotEmpty()) {
                         val c = YuYuDnsRepository.mapCountryCodeToLabel(trace.loc, countryLabel, YuYuDnsRepository.state.value.language)
                         if (trace.colo.isNotEmpty()) "$c (${trace.colo})" else "$c (${trace.loc})"
@@ -264,40 +290,22 @@ class YuYuDnsVpnService : VpnService() {
                     }
                     onConnectedSuccess(
                         gen = gen,
-                        exitIp = exitIp,
+                        exitIp = trace.ip,
                         coloCity = cityLabel,
-                        latencyMs = if (trace.latencyMs > 0) trace.latencyMs else srv.pingMs.coerceAtLeast(1)
+                        latencyMs = trace.latencyMs
                     )
                     return@launch
                 }
 
                 if (mode == ConnectionMode.DOH_ONLY) {
-                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
-                    openDohOnlyTunInterface()
-                    val ms = YuYuDnsRepository.dohClient.measurePing()
-                    if (gen != sessionGen.get()) return@launch
-                    onConnectedSuccess(
-                        gen = gen,
-                        exitIp = if (isEn) "Direct IP" else "Doğrudan IP",
-                        coloCity = profile.name,
-                        latencyMs = if (ms > 0) ms else 12
-                    )
+                    startDohOnly(gen, if (isEn) "Direct IP" else "Doğrudan IP", isEn)
                     return@launch
                 }
 
                 // Modes HTTPS_TCP_443 and FAST_QUIC use bundled libusque.so (SOCKS5 TCP+UDP) + hev-socks5-tunnel (full-system TUN)
                 val usqueBin = File(applicationInfo.nativeLibraryDir, "libusque.so")
                 if (!usqueBin.exists() || !usqueBin.canExecute()) {
-                    YuYuDnsRepository.dohClient.setLocalProxyPort(null)
-                    openDohOnlyTunInterface()
-                    val ms = YuYuDnsRepository.dohClient.measurePing()
-                    if (gen != sessionGen.get()) return@launch
-                    onConnectedSuccess(
-                        gen = gen,
-                        exitIp = if (isEn) "Direct IP (DoH)" else "Doğrudan IP (DoH)",
-                        coloCity = profile.name,
-                        latencyMs = if (ms > 0) ms else 12
-                    )
+                    startDohOnly(gen, if (isEn) "Direct IP (DoH)" else "Doğrudan IP (DoH)", isEn)
                     return@launch
                 }
 
@@ -313,7 +321,7 @@ class YuYuDnsVpnService : VpnService() {
                     val ok = WarpRegistrar.registerAndWriteConfig(cfgFile)
                     if (!ok || !cfgFile.exists()) {
                         cfgFile.delete()
-                        failAndStop(if (isEn) "WARP device registration failed" else "WARP kaydı başarısız oldu")
+                        failAndStop(gen, if (isEn) "WARP device registration failed" else "WARP kaydı başarısız oldu")
                         return@launch
                     }
                 }
@@ -333,11 +341,11 @@ class YuYuDnsVpnService : VpnService() {
 
                 if (gen != sessionGen.get()) return@launch
                 if (!trace.warpOn) {
-                    failAndStop(if (isEn) "Could not reach Cloudflare MASQUE server" else "Cloudflare MASQUE sunucusuna ulaşılamadı")
+                    failAndStop(gen, if (isEn) "Could not reach Cloudflare MASQUE server" else "Cloudflare MASQUE sunucusuna ulaşılamadı")
                     return@launch
                 }
 
-                YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT, useSocks = true)
+                YuYuDnsRepository.dohClient.setLocalProxyPort(LOCAL_PROXY_PORT)
                 openFullSystemTunInterface(cfgDir, profile.primaryIp, profile.secondaryIp)
                 onConnectedSuccess(
                     gen = gen,
@@ -346,10 +354,66 @@ class YuYuDnsVpnService : VpnService() {
                     latencyMs = trace.latencyMs
                 )
             } catch (e: Exception) {
-                if (gen == sessionGen.get()) {
-                    failAndStop(e.message ?: "Connection error")
+                failAndStop(gen, e.message ?: "Connection error")
+            }
+        }
+    }
+
+    private suspend fun startDohOnly(gen: Int, exitLabel: String, isEn: Boolean) {
+        YuYuDnsRepository.dohClient.setLocalProxyPort(null)
+        if (!checkDohAddress(gen, isEn)) return
+        val ms = checkDohAnswers(gen, isEn) ?: return
+        openDohOnlyTunInterface()
+        val name = YuYuDnsRepository.state.value.activeProfile.name
+        onConnectedSuccess(gen, exitIp = exitLabel, coloCity = name, latencyMs = ms, probe = ::probeDoh)
+    }
+
+    /** An address saved by an older version may be unusable. */
+    private fun checkDohAddress(gen: Int, isEn: Boolean): Boolean {
+        val url = YuYuDnsRepository.state.value.activeProfile.dohUrl
+        if (CustomDns.normalizeUrl(url) == url) return true
+        failAndStop(gen, if (isEn) "The custom DoH address is not valid" else "Özel DoH adresi geçerli değil")
+        return false
+    }
+
+    /** The resolver's latency, or null after stopping because it does not answer. */
+    private suspend fun checkDohAnswers(gen: Int, isEn: Boolean): Int? {
+        var ms = probeDoh()
+        if (ms <= 0) ms = probeDoh()
+        if (gen != sessionGen.get()) return null
+        if (ms > 0) return ms
+        val name = YuYuDnsRepository.state.value.activeProfile.name
+        failAndStop(gen, if (isEn) "$name is not answering" else "$name yanıt vermiyor")
+        return null
+    }
+
+    /** Asks the selected resolver itself; its latency in ms, or -1 when it does not answer. */
+    private suspend fun probeDoh(): Int =
+        YuYuDnsRepository.dohClient.queryDomain(YuYuDnsRepository.state.value.activeProfile.dohUrl, "cloudflare.com").second
+
+    private suspend fun firstWorkingTrace(gen: Int, attempts: Int, request: suspend () -> TraceResult): TraceResult {
+        var trace = request()
+        var left = attempts - 1
+        while (trace.ip.isEmpty() && left-- > 0 && gen == sessionGen.get()) {
+            delay(1200)
+            trace = request()
+        }
+        return trace
+    }
+
+    /** Keeps the engine's output pipe empty and notices when the engine dies. */
+    private fun watchEngine(gen: Int, proc: Process) {
+        scope.launch {
+            runCatching {
+                proc.inputStream.bufferedReader().use { r ->
+                    while (isActive && r.readLine() != null) { /* drain */ }
                 }
             }
+            runCatching { proc.waitFor() }
+            val h = health ?: return@launch // still connecting: the connect job checks the process itself
+            if (proc !== usqueProc) return@launch
+            h.onProcessExit()
+            syncLink(gen, h)
         }
     }
 
@@ -361,7 +425,7 @@ class YuYuDnsVpnService : VpnService() {
         dns1: String,
         dns2: String,
         useHttp2: Boolean
-    ): com.yuyudev.yuyudns.dns.DohClient.TraceResult {
+    ): TraceResult {
         val args = mutableListOf(
             usqueBin.absolutePath,
             "-c", cfgFile.absolutePath,
@@ -380,29 +444,22 @@ class YuYuDnsVpnService : VpnService() {
             .start()
         usqueProc = proc
 
-        // Drain stdout in background so pipe never blocks
-        scope.launch {
-            runCatching {
-                proc.inputStream.bufferedReader().use { r ->
-                    while (isActive && r.readLine() != null) { /* drain */ }
-                }
-            }
-        }
+        watchEngine(gen, proc)
 
         delay(1200)
         repeat(4) { attempt ->
             if (gen != sessionGen.get() || !proc.isAlive) {
-                return com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1)
+                return TraceResult(false, "", "", -1)
             }
-            val res = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT, useSocks = true)
+            val res = YuYuDnsRepository.dohClient.checkCloudflareTrace(viaProxyPort = LOCAL_PROXY_PORT)
             if (res.warpOn) return res
             if (!useHttp2 && attempt >= 1) return res
             delay(1300)
         }
-        return com.yuyudev.yuyudns.dns.DohClient.TraceResult(false, "", "", -1)
+        return TraceResult(false, "", "", -1)
     }
 
-    private fun openFullSystemTunInterface(cfgDir: File, primaryDns: String, secondaryDns: String) {
+    private fun openFullSystemTunInterface(cfgDir: File, primaryDns: String, secondaryDns: String, dnsOverHttps: Boolean = false) {
         val dns1 = primaryDns.trim().ifBlank { "1.1.1.1" }
         val dns2 = secondaryDns.trim()
 
@@ -411,8 +468,8 @@ class YuYuDnsVpnService : VpnService() {
             .setMtu(1280)
             .addAddress(TUN_CLIENT_IP, 30)
             .addRoute("0.0.0.0", 0)
-            .addAddress("fd00:202::1", 128)
-            .addRoute("::", 0)
+            // No IPv6 here: the engines cannot carry it, so apps that tried it first got "connection reset".
+            // Android blocks a family the VPN does not configure, so nothing leaks around the tunnel.
             .addDnsServer(dns1)
 
         if (dns2.isNotBlank() && dns2 != dns1) {
@@ -431,7 +488,6 @@ class YuYuDnsVpnService : VpnService() {
             tunnel:
               mtu: 1280
               ipv4: $TUN_CLIENT_IP
-              ipv6: 'fd00:202::1'
 
             socks5:
               port: $LOCAL_PROXY_PORT
@@ -448,10 +504,19 @@ class YuYuDnsVpnService : VpnService() {
             """.trimIndent() + "\n"
         )
 
-        val started = TProxyService.TProxyStartService(tproxyCfg.absolutePath, fd.fd)
+        val bridgeFd = if (dnsOverHttps) {
+            val filter = TunDnsFilter(fd, scope) { query ->
+                YuYuDnsRepository.dohClient.resolveWireSync(YuYuDnsRepository.state.value.activeProfile.dohUrl, query)
+            }
+            dnsFilter = filter
+            filter.bridgeEnd.fd
+        } else {
+            fd.fd
+        }
+        val started = TProxyService.TProxyStartService(tproxyCfg.absolutePath, bridgeFd)
+        tunBridgeActive = started
         if (!started) {
-            runCatching { fd.close() }
-            tunFd = null
+            closeTun()
             throw IllegalStateException("Failed to start full-system TUN bridge")
         }
     }
@@ -497,8 +562,17 @@ class YuYuDnsVpnService : VpnService() {
         }
     }
 
-    private fun onConnectedSuccess(gen: Int, exitIp: String, coloCity: String, latencyMs: Int) {
+    @Synchronized
+    private fun onConnectedSuccess(
+        gen: Int,
+        exitIp: String,
+        coloCity: String,
+        latencyMs: Int,
+        probe: suspend () -> Int = { YuYuDnsRepository.dohClient.measurePing() }
+    ) {
+        if (gen != sessionGen.get()) return // stopped meanwhile
         val isEn = YuYuDnsRepository.state.value.language == "en"
+        val h = TunnelHealth()
         YuYuDnsRepository.updateState {
             it.copy(
                 connected = true,
@@ -507,10 +581,14 @@ class YuYuDnsVpnService : VpnService() {
                 coloCity = coloCity,
                 latencyMs = latencyMs,
                 uptimeSeconds = 0L,
-                statusText = if (isEn) "Shield active · Encrypted DNS & Tunnel" else "Kalkan aktif · Şifreli DNS ve Tünel"
+                statusText = activeStatus(isEn)
             )
         }
         updateNotification(connecting = false)
+        health = h
+        // The tunnel may have gone down after the last check and before health was set
+        if (usqueProc?.isAlive == false) h.onProcessExit()
+        h.onOpenVpnLevel(ovpnLevel)
 
         uptimeJob = scope.launch {
             var secs = 0L
@@ -524,21 +602,65 @@ class YuYuDnsVpnService : VpnService() {
         keepaliveJob = scope.launch {
             delay(1500)
             while (isActive && gen == sessionGen.get()) {
-                val ms = YuYuDnsRepository.dohClient.measurePing()
-                if (ms > 0) {
-                    YuYuDnsRepository.updateState { it.copy(latencyMs = ms) }
+                if (tunBridgeActive && !TProxyService.TProxyIsRunning() || dnsFilter?.isRunning == false) h.onProcessExit()
+                val ms = probe()
+                if (gen != sessionGen.get()) return@launch
+                h.onProbe(ms > 0)
+                if (ms > 0) YuYuDnsRepository.updateState { it.copy(latencyMs = ms) }
+                syncLink(gen, h)
+                delay(if (h.suspicious) 5_000 else 25_000)
+            }
+        }
+        syncLink(gen, h)
+    }
+
+    private fun activeStatus(isEn: Boolean) =
+        if (isEn) "Shield active · Encrypted DNS & Tunnel" else "Kalkan aktif · Şifreli DNS ve Tünel"
+
+    /** Makes the screen, notification and quick tile say what the tunnel is really doing. */
+    @Synchronized
+    private fun syncLink(gen: Int, h: TunnelHealth) {
+        if (gen != sessionGen.get()) return
+        val st = YuYuDnsRepository.state.value
+        val isEn = st.language == "en"
+        when (h.link) {
+            TunnelHealth.Link.LOST -> failAndStop(
+                gen,
+                if (isEn) "Connection lost · Your traffic is no longer protected"
+                else "Bağlantı koptu · Trafiğiniz artık korunmuyor"
+            )
+            TunnelHealth.Link.RECONNECTING -> if (st.connected) {
+                YuYuDnsRepository.updateState {
+                    it.copy(
+                        connected = false,
+                        connecting = true,
+                        statusText = if (isEn) "No traffic gets through · Reconnecting..." else "Trafik geçmiyor · Yeniden bağlanıyor..."
+                    )
                 }
-                delay(25_000)
+                updateNotification(connecting = true)
+            }
+            TunnelHealth.Link.UP -> if (!st.connected) {
+                YuYuDnsRepository.updateState {
+                    it.copy(connected = true, connecting = false, statusText = activeStatus(isEn))
+                }
+                updateNotification(connecting = false)
             }
         }
     }
 
-    private fun failAndStop(reason: String) {
+    @Synchronized
+    private fun failAndStop(gen: Int, reason: String) {
+        if (!sessionGen.compareAndSet(gen, gen + 1)) return // stopped or restarted meanwhile
         teardownInternal()
+        YuYuDnsRepository.dohClient.setLocalProxyPort(null)
         YuYuDnsRepository.updateState {
             it.copy(
                 connected = false,
                 connecting = false,
+                uptimeSeconds = 0L,
+                exitIp = "",
+                coloCity = "",
+                latencyMs = -1,
                 statusText = reason
             )
         }
@@ -546,6 +668,7 @@ class YuYuDnsVpnService : VpnService() {
         stopSelf()
     }
 
+    @Synchronized
     private fun stopShield() {
         sessionGen.incrementAndGet()
         teardownInternal()
@@ -565,7 +688,11 @@ class YuYuDnsVpnService : VpnService() {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
+    @Synchronized
     private fun teardownInternal() {
+        health = null
+        ovpnLevel = null
+        tunBridgeActive = false
         connectJob?.cancel(); connectJob = null
         uptimeJob?.cancel(); uptimeJob = null
         keepaliveJob?.cancel(); keepaliveJob = null
@@ -589,17 +716,22 @@ class YuYuDnsVpnService : VpnService() {
                 TProxyService.TProxyStopService()
             }
         }
-        runCatching { tunFd?.close() }
-        tunFd = null
+        closeTun()
         killUsque()
     }
 
+    private fun closeTun() {
+        val filter = dnsFilter
+        if (filter != null) filter.close() else runCatching { tunFd?.close() }
+        dnsFilter = null
+        tunFd = null
+    }
+
     private fun killUsque() {
-        usqueProc?.let { p ->
-            runCatching { p.destroy() }
-            runCatching { if (p.isAlive) p.destroyForcibly() }
-        }
-        usqueProc = null
+        val p = usqueProc ?: return
+        usqueProc = null // first, so watchEngine() does not take this for a crash
+        runCatching { p.destroy() }
+        runCatching { if (p.isAlive) p.destroyForcibly() }
     }
 
     private fun createNotificationChannel() {

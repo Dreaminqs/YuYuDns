@@ -1,6 +1,7 @@
 package com.yuyudev.yuyudns.state
 
 import android.content.Context
+import com.yuyudev.yuyudns.dns.CustomDns
 import com.yuyudev.yuyudns.dns.DohClient
 import com.yuyudev.yuyudns.model.ChangelogCommit
 import com.yuyudev.yuyudns.model.ConnectionMode
@@ -61,7 +62,7 @@ data class UiState(
 }
 
 object YuYuDnsRepository {
-    const val CURRENT_VERSION = "1.1.5"
+    const val CURRENT_VERSION = "1.1.6"
     private const val PREFS_NAME = "yuyudns_prefs"
 
     val dohClient = DohClient()
@@ -134,10 +135,12 @@ object YuYuDnsRepository {
         _state.update { it.copy(selectedProfileIndex = bounded) }
     }
 
-    fun saveCustomDns(context: Context, ip1: String, ip2: String, dohUrl: String) {
+    /** Saves nothing and returns false when one of the values cannot work. */
+    fun saveCustomDns(context: Context, ip1: String, ip2: String, dohUrl: String): Boolean {
         val c1 = ip1.trim().ifBlank { "1.1.1.1" }
         val c2 = ip2.trim().ifBlank { "1.0.0.1" }
-        val cd = dohUrl.trim().ifBlank { "https://cloudflare-dns.com/dns-query" }
+        val cd = CustomDns.normalizeUrl(dohUrl.ifBlank { "https://cloudflare-dns.com/dns-query" }) ?: return false
+        if (!CustomDns.isIpv4(c1) || !CustomDns.isIpv4(c2)) return false
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("customIp1", c1)
@@ -159,6 +162,7 @@ object YuYuDnsRepository {
                 selectedProfileIndex = last
             )
         }
+        return true
     }
 
     fun updateState(transform: (UiState) -> UiState) {

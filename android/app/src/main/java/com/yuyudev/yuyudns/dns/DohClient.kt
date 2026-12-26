@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -17,13 +18,34 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+
+/**
+ * Client that goes through a local SOCKS5 proxy. With [resolveLocally] the proxy receives IP addresses:
+ * ciadpi cannot look up names on Android.
+ */
+internal fun socksClient(base: OkHttpClient, port: Int, resolveLocally: Boolean): OkHttpClient {
+    val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+    if (!resolveLocally) return base.newBuilder().proxy(proxy).build()
+    // OkHttp hands names to a SOCKS proxy but resolves them itself for "direct" sockets
+    val viaProxy = object : SocketFactory() {
+        override fun createSocket() = Socket(proxy)
+        override fun createSocket(host: String?, port: Int) = throw UnsupportedOperationException()
+        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+        override fun createSocket(host: InetAddress?, port: Int) = throw UnsupportedOperationException()
+        override fun createSocket(host: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+    }
+    return base.newBuilder().proxy(Proxy.NO_PROXY).socketFactory(viaProxy).build()
+}
 
 /**
  * Shared HTTP/2 OkHttp engine with:
@@ -50,15 +72,8 @@ class DohClient {
     @Volatile
     private var proxyClient: OkHttpClient? = null
 
-    fun setLocalProxyPort(port: Int?, useSocks: Boolean = true) {
-        proxyClient = if (port != null && port > 0) {
-            val type = if (useSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP
-            directClient.newBuilder()
-                .proxy(Proxy(type, InetSocketAddress("127.0.0.1", port)))
-                .build()
-        } else {
-            null
-        }
+    fun setLocalProxyPort(port: Int?, resolveLocally: Boolean = false) {
+        proxyClient = if (port != null && port > 0) socksClient(directClient, port, resolveLocally) else null
         clearCache()
     }
 
@@ -66,6 +81,17 @@ class DohClient {
 
     fun clearCache() {
         dnsCache.clear()
+    }
+
+    /** Null when the address is unusable; Request.Builder.url() would throw instead. */
+    private fun dnsRequest(dohUrl: String, wire: ByteArray): Request? {
+        val url = dohUrl.toHttpUrlOrNull() ?: return null
+        return Request.Builder()
+            .url(url)
+            .header("Accept", "application/dns-message")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .post(wire.toRequestBody(dnsMediaType))
+            .build()
     }
 
     fun resolveWireSync(dohUrl: String, queryPayload: ByteArray): ByteArray? {
@@ -92,12 +118,7 @@ class DohClient {
             }
         }
 
-        val req = Request.Builder()
-            .url(dohUrl)
-            .header("Accept", "application/dns-message")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
-            .post(queryPayload.toRequestBody(dnsMediaType))
-            .build()
+        val req = dnsRequest(dohUrl, queryPayload) ?: return null
 
         return try {
             activeClient().newCall(req).execute().use { resp ->
@@ -126,12 +147,7 @@ class DohClient {
     suspend fun queryDomain(dohUrl: String, domain: String): Pair<List<String>, Int> = withContext(Dispatchers.IO) {
         val wire = DnsWire.buildQuery(domain)
         val t0 = System.nanoTime()
-        val req = Request.Builder()
-            .url(dohUrl)
-            .header("Accept", "application/dns-message")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
-            .post(wire.toRequestBody(dnsMediaType))
-            .build()
+        val req = dnsRequest(dohUrl, wire) ?: return@withContext emptyList<String>() to -1
         try {
             activeClient().newCall(req).execute().use { resp ->
                 val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
@@ -149,12 +165,7 @@ class DohClient {
         profiles.map { profile ->
             async(Dispatchers.IO) {
                 val t0 = System.nanoTime()
-                val req = Request.Builder()
-                    .url(profile.dohUrl)
-                    .header("Accept", "application/dns-message")
-                    .header("User-Agent", "YuYuDNS-Android/1.1.2")
-                    .post(wire.toRequestBody(dnsMediaType))
-                    .build()
+                val req = dnsRequest(profile.dohUrl, wire) ?: return@async profile.copy(latencyMs = -2)
                 val latency = try {
                     activeClient().newCall(req).execute().use { resp ->
                         val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
@@ -173,7 +184,7 @@ class DohClient {
     suspend fun checkDirectTrace(): TraceResult = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.5")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -205,7 +216,7 @@ class DohClient {
             .build()
         val req = Request.Builder()
             .url("http://www.vpngate.net/api/iphone/")
-            .header("User-Agent", "YuYuDNS-Android/1.1.5")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         val sb = StringBuilder()
@@ -235,11 +246,9 @@ class DohClient {
         }
     }
 
-    suspend fun checkCloudflareTrace(viaProxyPort: Int? = null, useSocks: Boolean = true): TraceResult = withContext(Dispatchers.IO) {
+    suspend fun checkCloudflareTrace(viaProxyPort: Int? = null, resolveLocally: Boolean = false): TraceResult = withContext(Dispatchers.IO) {
         val client = if (viaProxyPort != null) {
-            val type = if (useSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP
-            directClient.newBuilder()
-                .proxy(Proxy(type, InetSocketAddress("127.0.0.1", viaProxyPort)))
+            socksClient(directClient, viaProxyPort, resolveLocally).newBuilder()
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
                 .build()
@@ -248,7 +257,7 @@ class DohClient {
         }
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -277,7 +286,7 @@ class DohClient {
     suspend fun measurePing(): Int = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://cp.cloudflare.com/generate_204")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -295,7 +304,7 @@ class DohClient {
         val req = Request.Builder()
             .url("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         try {
@@ -332,7 +341,7 @@ class DohClient {
         val req = Request.Builder()
             .url("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.2")
+            .header("User-Agent", "YuYuDNS-Android/1.1.6")
             .get()
             .build()
         try {

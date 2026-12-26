@@ -467,7 +467,7 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                     isEn = isEn,
                     onBenchmark = { scope.launch { runBenchmark() } },
                     onSelectProfile = { idx ->
-                        val wasActive = state.connected
+                        val wasActive = state.connected || state.connecting
                         YuYuDnsRepository.selectProfile(context, idx)
                         if (wasActive && state.connectionMode != ConnectionMode.DOH_ONLY) {
                             YuYuDnsVpnService.start(context)
@@ -475,8 +475,9 @@ fun YuYuDnsScreen(onToggleShield: () -> Unit) {
                         if (idx != state.profiles.lastIndex) showDnsSheet = false
                     },
                     onSaveCustom = { ip1, ip2, doh ->
-                        YuYuDnsRepository.saveCustomDns(context, ip1, ip2, doh)
-                        showDnsSheet = false
+                        val saved = YuYuDnsRepository.saveCustomDns(context, ip1, ip2, doh)
+                        if (saved) showDnsSheet = false
+                        saved
                     }
                 )
             }
@@ -1583,11 +1584,12 @@ private fun DnsPickerSheetContent(
     isEn: Boolean,
     onBenchmark: () -> Unit,
     onSelectProfile: (Int) -> Unit,
-    onSaveCustom: (String, String, String) -> Unit
+    onSaveCustom: (String, String, String) -> Boolean
 ) {
     var ip1 by remember(state.customIp1) { mutableStateOf(state.customIp1) }
     var ip2 by remember(state.customIp2) { mutableStateOf(state.customIp2) }
     var doh by remember(state.customDohUrl) { mutableStateOf(state.customDohUrl) }
+    var customInvalid by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1727,8 +1729,18 @@ private fun DnsPickerSheetContent(
             modifier = Modifier.fillMaxWidth()
         )
 
+        if (customInvalid) {
+            Text(
+                text = if (isEn) "Not saved: enter IPv4 addresses (1.1.1.1) and an https:// DoH address."
+                else "Kaydedilmedi: IPv4 adresi (1.1.1.1) ve https:// ile başlayan bir DoH adresi girin.",
+                color = p.sfx,
+                fontFamily = MPlusRounded,
+                fontSize = 12.sp
+            )
+        }
+
         Button(
-            onClick = { onSaveCustom(ip1, ip2, doh) },
+            onClick = { customInvalid = !onSaveCustom(ip1, ip2, doh) },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
