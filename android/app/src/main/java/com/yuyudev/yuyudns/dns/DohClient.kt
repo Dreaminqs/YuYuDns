@@ -89,7 +89,7 @@ class DohClient {
         return Request.Builder()
             .url(url)
             .header("Accept", "application/dns-message")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .post(wire.toRequestBody(dnsMediaType))
             .build()
     }
@@ -184,7 +184,7 @@ class DohClient {
     suspend fun checkDirectTrace(): TraceResult = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -216,7 +216,7 @@ class DohClient {
             .build()
         val req = Request.Builder()
             .url("http://www.vpngate.net/api/iphone/")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         val sb = StringBuilder()
@@ -257,7 +257,7 @@ class DohClient {
         }
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -286,7 +286,7 @@ class DohClient {
     suspend fun measurePing(): Int = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://cp.cloudflare.com/generate_204")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -304,7 +304,7 @@ class DohClient {
         val req = Request.Builder()
             .url("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         try {
@@ -341,7 +341,7 @@ class DohClient {
         val req = Request.Builder()
             .url("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.6")
+            .header("User-Agent", "YuYuDNS-Android/1.1.7")
             .get()
             .build()
         try {

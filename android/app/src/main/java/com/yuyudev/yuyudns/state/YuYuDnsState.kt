@@ -62,7 +62,7 @@ data class UiState(
 }
 
 object YuYuDnsRepository {
-    const val CURRENT_VERSION = "1.1.6"
+    const val CURRENT_VERSION = "1.1.7"
     private const val PREFS_NAME = "yuyudns_prefs"
 
     val dohClient = DohClient()
