@@ -101,7 +101,7 @@ private:
     int m_downloadProgress = 0;
     bool m_isSilentCheck = false;
 
-    QString m_currentVersion = "1.1.7";
+    QString m_currentVersion = "1.1.8";
     QString m_latestVersion;
     QString m_releaseNotes;
     QString m_downloadUrl;
