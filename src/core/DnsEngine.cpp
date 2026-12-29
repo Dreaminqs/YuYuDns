@@ -37,6 +37,7 @@
 #include <QTcpSocket>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -876,7 +877,8 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
 
         if (text.contains("Connected to MASQUE server", Qt::CaseInsensitive)) {
             configureNativeTunRoutesAndDns(endpointIp, dns1, dns2);
-            if (!m_verifying && !m_connected) {
+            engineReconnected();
+            if (!m_verifying && !m_connected && !isLinkDown()) {
                 m_verifying = true;
                 setStatus(trMsg("WinTun Adaptörü Hazır • Tüm Trafik Doğrulanıyor...",
                                 "WinTun Adapter Ready • Verifying Full-System Traffic..."));
@@ -1128,13 +1130,70 @@ void DnsEngine::followPhysicalNetwork() {
 #endif
 }
 
+// Over HTTP/2 usque never checks whether its connection still works. After a change of network it would wait on the old
+// one for as long as Windows keeps retrying, so close that one: usque then connects again and keeps its adapter.
+bool DnsEngine::dropEngineConnections(bool onlyFromLostAddresses) {
+    bool dropped = false;
+#ifdef _WIN32
+    const DWORD pid = m_usqueProc ? static_cast<DWORD>(m_usqueProc->processId()) : 0;
+    if (pid == 0) return false;
+
+    QSet<quint32> ownAddresses;
+    PMIB_UNICASTIPADDRESS_TABLE addresses = nullptr;
+    if (GetUnicastIpAddressTable(AF_INET, &addresses) != NO_ERROR) return false;
+    for (ULONG i = 0; i < addresses->NumEntries; ++i) {
+        ownAddresses.insert(addresses->Table[i].Address.Ipv4.sin_addr.S_un.S_addr);
+    }
+    FreeMibTable(addresses);
+
+    QByteArray buffer;
+    ULONG size = 0;
+    DWORD result = ERROR_INSUFFICIENT_BUFFER;
+    for (int i = 0; i < 5 && result == ERROR_INSUFFICIENT_BUFFER; ++i) { // the table may grow between two calls
+        buffer.resize(size);
+        result = GetExtendedTcpTable(buffer.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+    }
+    if (result != NO_ERROR || buffer.isEmpty()) return false;
+
+    const auto *table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID *>(buffer.constData());
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const MIB_TCPROW_OWNER_PID &c = table->table[i];
+        const bool isLoopback = (c.dwRemoteAddr & 0xff) == 127; // programs that use usque as their proxy
+        if (c.dwOwningPid != pid || isLoopback) continue;
+        if (onlyFromLostAddresses ? ownAddresses.contains(c.dwLocalAddr) : c.dwState != MIB_TCP_STATE_ESTAB) continue;
+
+        MIB_TCPROW row{};
+        row.dwState = MIB_TCP_STATE_DELETE_TCB;
+        row.dwLocalAddr = c.dwLocalAddr;
+        row.dwLocalPort = c.dwLocalPort;
+        row.dwRemoteAddr = c.dwRemoteAddr;
+        row.dwRemotePort = c.dwRemotePort;
+        if (SetTcpEntry(&row) == NO_ERROR) dropped = true;
+    }
+#else
+    Q_UNUSED(onlyFromLostAddresses);
+#endif
+    return dropped;
+}
+
+// Check right away, so that the user does not have to wait for the next regular check
+void DnsEngine::engineReconnected() {
+    if (!m_connected && !isLinkDown()) return;
+    m_pingNam->clearConnectionCache();
+    refreshPing();
+}
+
 void DnsEngine::watchNetworkChanges() {
     m_networkChangeTimer = new QTimer(this); // one change of network changes many routes
     m_networkChangeTimer->setSingleShot(true);
     m_networkChangeTimer->setInterval(500);
     connect(m_networkChangeTimer, &QTimer::timeout, this, [this]() {
         followPhysicalNetwork();
-        if (m_connected || isLinkDown()) refreshPing();
+        if (dropEngineConnections(true)) {
+            m_keepaliveTimer->setInterval(kProbeIntervalSuspiciousMs); // engineReconnected() normally comes first
+        } else if (m_connected || isLinkDown()) {
+            refreshPing();
+        }
     });
 #ifdef _WIN32
     const auto onRouteChange = [](void *self, MIB_IPFORWARD_ROW2 *row, MIB_NOTIFICATION_TYPE) {
@@ -1256,7 +1315,9 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
         const QByteArray raw = proc->readAllStandardOutput();
         if (proc != m_usqueProc || session != m_sessionCounter) return;
         const QString text = QString::fromUtf8(raw);
-        if (!m_verifying && (text.contains("Connected to MASQUE server", Qt::CaseInsensitive)
+        if (text.contains("Connected to MASQUE server", Qt::CaseInsensitive)) engineReconnected();
+        if (!m_verifying && !m_connected && !isLinkDown()
+                         && (text.contains("Connected to MASQUE server", Qt::CaseInsensitive)
                              || text.contains("HTTP proxy listening", Qt::CaseInsensitive)
                              || text.contains("listening", Qt::CaseInsensitive))) {
             m_verifying = true;
@@ -1500,7 +1561,8 @@ void DnsEngine::handleProbeResult(int session, bool answered, int latencyMs) {
     m_pingNam->clearConnectionCache(); // or the next check would reuse the dead connection
     if (m_probedSession != session) return; // this network may simply block the check
     m_keepaliveTimer->setInterval(kProbeIntervalSuspiciousMs);
-    if (++m_failedProbes < 2 || isLinkDown()) return;
+    if (++m_failedProbes % 2 == 0) dropEngineConnections(false);
+    if (m_failedProbes < 2 || isLinkDown()) return;
 
     m_linkDownSession = session;
     m_connected = false;

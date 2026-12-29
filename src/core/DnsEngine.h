@@ -244,6 +244,8 @@ private:
     void teardownNativeTunRoutesAndDns();
     void saveTunBackup();
     void followPhysicalNetwork();
+    bool dropEngineConnections(bool onlyFromLostAddresses);
+    void engineReconnected();
     void watchNetworkChanges();
     void stopWatchingNetworkChanges();
     void verifyTunnel(int session, int attempt, bool usedHttp2);
