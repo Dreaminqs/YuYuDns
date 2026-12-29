@@ -47,50 +47,93 @@ void UpdateManager::checkForUpdates(bool silent) {
     m_statusMessage = "Güncellemeler kontrol ediliyor...";
     emit statusMessageChanged();
 
-    QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest"));
+    sendCheckRequest(m_githubApi + "/releases/latest", &UpdateManager::onCheckReplyFinished);
+}
+
+void UpdateManager::sendCheckRequest(const QString &url, ReplyHandler handler) {
+    QNetworkRequest req((QUrl(url)));
     req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8 (Windows NT 10.0; Win64; x64)");
-    req.setRawHeader("Accept", "application/vnd.github+json");
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (url.startsWith(m_githubApi)) req.setRawHeader("Accept", "application/vnd.github+json");
+    // The release page tells the latest version by where it redirects to
+    const bool follow = handler != &UpdateManager::onLatestPageFinished;
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     follow ? QNetworkRequest::NoLessSafeRedirectPolicy : QNetworkRequest::ManualRedirectPolicy);
 
     abortReply(m_checkReply);
     m_checkReply = m_netManager.get(req);
-    connect(m_checkReply, &QNetworkReply::finished, this, &UpdateManager::onCheckReplyFinished);
+    connect(m_checkReply, &QNetworkReply::finished, this, handler);
+}
+
+void UpdateManager::finishCheck(bool answered, const QString &failureMessage) {
+    m_checking = false;
+    emit checkingChanged();
+    if (!answered) {
+        m_updateAvailable = false;
+        m_statusMessage = failureMessage;
+        emit statusMessageChanged();
+        emit updateAvailableChanged();
+    }
+    emit updateCheckFinished(answered && m_updateAvailable, answered ? m_latestVersion : m_currentVersion, m_isSilentCheck);
 }
 
 void UpdateManager::onCheckReplyFinished() {
     if (!m_checkReply) return;
-
-    m_checking = false;
-    emit checkingChanged();
-
-    if (m_checkReply->error() != QNetworkReply::NoError) {
-        const int httpCode = m_checkReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (httpCode == 404) {
-            m_statusMessage = "Uygulama güncel (v" + m_currentVersion + ").";
-            m_updateAvailable = false;
-        } else {
-            m_statusMessage = "Güncelleme sunucusuna ulaşılamadı.";
-            m_updateAvailable = false;
-        }
-        emit statusMessageChanged();
-        emit updateAvailableChanged();
-        emit updateCheckFinished(false, m_currentVersion, m_isSilentCheck);
-        m_checkReply->deleteLater();
-        m_checkReply = nullptr;
-        return;
-    }
-
-    const QByteArray data = m_checkReply->readAll();
-    m_checkReply->deleteLater();
+    QNetworkReply *reply = m_checkReply;
     m_checkReply = nullptr;
+    reply->deleteLater();
 
-    if (!applyReleaseJson(data)) {
-        m_statusMessage = "Geçersiz güncelleme yanıtı.";
-        emit statusMessageChanged();
-        emit updateCheckFinished(false, m_currentVersion, m_isSilentCheck);
+    if (reply->error() == QNetworkReply::NoError) {
+        finishCheck(applyReleaseJson(reply->readAll()), "Geçersiz güncelleme yanıtı.");
+    } else if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 404) {
+        finishCheck(false, "Uygulama güncel (v" + m_currentVersion + ")."); // nothing has been released
+    } else {
+        // The API is limited per address, and users of a tunnel share theirs with many others. The pages are not.
+        sendCheckRequest(m_githubWeb + "/releases/latest", &UpdateManager::onLatestPageFinished);
+    }
+}
+
+void UpdateManager::onLatestPageFinished() {
+    if (!m_checkReply) return;
+    QNetworkReply *reply = m_checkReply;
+    m_checkReply = nullptr;
+    reply->deleteLater();
+
+    static const QRegularExpression tagAtEnd("/releases/tag/(v?[0-9]+(?:\\.[0-9]+)*)$");
+    const QString target = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl().path();
+    const QString tag = tagAtEnd.match(target).captured(1);
+    if (tag.isEmpty()) {
+        finishCheck(false, "Güncelleme sunucusuna ulaşılamadı.");
         return;
     }
-    emit updateCheckFinished(m_updateAvailable, m_latestVersion, m_isSilentCheck);
+    applyRelease(tag, {}, {}, {});
+    if (!m_updateAvailable) {
+        finishCheck(true);
+        return;
+    }
+    sendCheckRequest(m_githubWeb + "/releases/expanded_assets/" + tag, &UpdateManager::onAssetsPageFinished);
+}
+
+// Finds the installer and its hash in the list of files. Without a hash the update is shown but never installed.
+void UpdateManager::onAssetsPageFinished() {
+    if (!m_checkReply) return;
+    QNetworkReply *reply = m_checkReply;
+    m_checkReply = nullptr;
+    reply->deleteLater();
+
+    if (reply->error() == QNetworkReply::NoError) {
+        const QString page = QString::fromUtf8(reply->readAll());
+        const QString folder = QUrl(m_githubWeb).path() + "/releases/download/" + m_latestVersion + "/";
+        const QRegularExpression installer("href=\"" + QRegularExpression::escape(folder) + "([\\w.-]*Setup[\\w.-]*\\.exe)\"");
+        const QRegularExpressionMatch file = installer.match(page);
+        if (file.hasMatch()) {
+            static const QRegularExpression digest("sha256:[0-9a-f]{64}");
+            const QString details = page.mid(file.capturedEnd()).section("/releases/download/", 0, 0); // up to the next file
+            applyRelease(m_latestVersion, {},
+                         m_githubWeb + "/releases/download/" + m_latestVersion + "/" + file.captured(1),
+                         UpdateSecurity::sha256FromDigest(digest.match(details).captured()));
+        }
+    }
+    finishCheck(true);
 }
 
 bool UpdateManager::applyReleaseJson(const QByteArray &data) {
@@ -116,19 +159,25 @@ bool UpdateManager::applyReleaseJson(const QByteArray &data) {
         }
     }
 
-    m_latestVersion = tagName;
+    applyRelease(tagName, body, foundDownloadUrl, UpdateSecurity::sha256FromDigest(foundDigest));
+    return true;
+}
+
+void UpdateManager::applyRelease(const QString &tag, const QString &notes, const QString &installerUrl,
+                                 const QString &sha256) {
+    m_latestVersion = tag;
     emit latestVersionChanged();
 
-    m_releaseNotes = body;
+    m_releaseNotes = notes;
     emit releaseNotesChanged();
 
-    m_downloadUrl = foundDownloadUrl;
-    m_expectedSha256 = UpdateSecurity::sha256FromDigest(foundDigest);
+    m_downloadUrl = installerUrl;
+    m_expectedSha256 = sha256;
     emit downloadUrlChanged();
 
-    if (isNewerVersion(tagName, m_currentVersion)) {
+    if (isNewerVersion(tag, m_currentVersion)) {
         m_updateAvailable = true;
-        m_statusMessage = QString("Yeni sürüm mevcut: %1").arg(tagName);
+        m_statusMessage = QString("Yeni sürüm mevcut: %1").arg(tag);
     } else {
         m_updateAvailable = false;
         m_statusMessage = "Uygulama güncel (v" + m_currentVersion + ").";
@@ -136,7 +185,6 @@ bool UpdateManager::applyReleaseJson(const QByteArray &data) {
 
     emit updateAvailableChanged();
     emit statusMessageChanged();
-    return true;
 }
 
 QString UpdateManager::createDownloadDir() {

@@ -34,6 +34,41 @@ public:
     QString url() const { return QString("http://127.0.0.1:%1/YuYuDNS_Setup.exe").arg(serverPort()); }
 };
 
+// Answers each path with a fixed response and everything else with 404
+class FakeGitHub : public QTcpServer {
+public:
+    QMap<QByteArray, QByteArray> responses;
+    FakeGitHub() {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            QTcpSocket *s = nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [this, s]() {
+                const QByteArray path = s->readAll().split(' ').value(1);
+                s->write(responses.value(path, response("404 Not Found")));
+                s->disconnectFromHost();
+            });
+        });
+    }
+    static QByteArray response(const QByteArray &status, const QByteArray &body = {}, const QByteArray &header = {}) {
+        return "HTTP/1.1 " + status + "\r\nConnection: close\r\n" + header
+               + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+    }
+    QString url(const QString &path) const { return QString("http://127.0.0.1:%1%2").arg(serverPort()).arg(path); }
+
+    void limitTheApi() { responses["/api/releases/latest"] = response("403 rate limit exceeded", "{}"); }
+    void publish(const QByteArray &tag, const QByteArray &assetsPage) {
+        responses["/web/releases/latest"] =
+            response("302 Found", {}, "Location: " + url("/web/releases/tag/" + tag).toLatin1() + "\r\n");
+        responses["/web/releases/expanded_assets/" + tag] = response("200 OK", assetsPage);
+    }
+    // As in the list of files on GitHub's release page
+    static QByteArray asset(const QByteArray &tag, const QByteArray &name, const QByteArray &digest) {
+        return "<li><a href=\"/web/releases/download/" + tag + "/" + name + "\" rel=\"nofollow\">" + name + "</a>\n"
+               + (digest.isEmpty() ? QByteArray() : "<span>" + digest + "</span><clipboard-copy value=\"" + digest + "\">")
+               + "</li>\n";
+    }
+};
+
 QString digestOf(const QByteArray &data) {
     return "sha256:" + QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
@@ -54,6 +89,12 @@ public:
     QByteArray launchedContent;
     int launches = 0;
     using UpdateManager::applyReleaseJson;
+
+    TestableUpdateManager() = default;
+    explicit TestableUpdateManager(const FakeGitHub &github) {
+        m_githubApi = github.url("/api");
+        m_githubWeb = github.url("/web");
+    }
 
     QStringList leftovers() const { return QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot); }
 
@@ -113,6 +154,63 @@ private slots:
         m.startDownloadAndInstall();
         QVERIFY(!m.isDownloading());
         QCOMPARE(m.launches, 0);
+    }
+
+    // GitHub limits its API per address, and users of a tunnel share theirs with many others
+    void findsTheUpdateWhenTheApiLimitIsReached() {
+        FakeGitHub github;
+        github.limitTheApi();
+        github.publish("v99.0.0",
+                       FakeGitHub::asset("v99.0.0", "YuYuDNS-Android.apk", digestOf("apk").toLatin1())
+                           + FakeGitHub::asset("v99.0.0", "YuYuDNS_Setup.exe", digestOf(payload).toLatin1()));
+        github.responses["/web/releases/download/v99.0.0/YuYuDNS_Setup.exe"] = FakeGitHub::response("200 OK", payload);
+        TestableUpdateManager m(github);
+        QSignalSpy finished(&m, &UpdateManager::updateCheckFinished);
+        m.checkForUpdates(true);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.first(), QVariantList({true, "v99.0.0", true}));
+        QVERIFY(m.isUpdateAvailable());
+        QVERIFY(!m.isChecking());
+        m.startDownloadAndInstall();
+        QTRY_COMPARE(m.launches, 1);
+        QCOMPARE(m.launchedContent, payload);
+    }
+
+    void doesNotUseTheHashOfAnotherFile() {
+        FakeGitHub github;
+        github.limitTheApi();
+        github.publish("v99.0.0",
+                       FakeGitHub::asset("v99.0.0", "YuYuDNS_Setup.exe", {})
+                           + FakeGitHub::asset("v99.0.0", "YuYuDNS-Android.apk", digestOf("apk").toLatin1()));
+        TestableUpdateManager m(github);
+        m.checkForUpdates();
+        QTRY_VERIFY(m.isUpdateAvailable());
+        m.startDownloadAndInstall();
+        QVERIFY(!m.isDownloading());
+    }
+
+    void reportsTheInstalledVersionAsCurrentWhenTheApiLimitIsReached() {
+        FakeGitHub github;
+        github.limitTheApi();
+        TestableUpdateManager m(github);
+        github.publish("v" + m.currentVersion().toLatin1(), {});
+        QSignalSpy finished(&m, &UpdateManager::updateCheckFinished);
+        m.checkForUpdates();
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!m.isUpdateAvailable());
+        QVERIFY2(m.statusMessage().startsWith("Uygulama güncel"), qPrintable(m.statusMessage()));
+    }
+
+    void reportsAFailureWhenNothingAnswers() {
+        FakeGitHub github;
+        github.limitTheApi();
+        TestableUpdateManager m(github);
+        QSignalSpy finished(&m, &UpdateManager::updateCheckFinished);
+        m.checkForUpdates();
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!m.isUpdateAvailable());
+        QVERIFY(!m.isChecking());
+        QCOMPARE(m.statusMessage(), QString("Güncelleme sunucusuna ulaşılamadı."));
     }
 
     void parsesGitHubDigest() {

@@ -72,14 +72,23 @@ protected:
     virtual QString createDownloadDir();
     virtual bool launchInstaller(const QString &path);
 
+    QString m_githubApi = "https://api.github.com/repos/Dreaminqs/YuYuDns";
+    QString m_githubWeb = "https://github.com/Dreaminqs/YuYuDns";
+
 private slots:
     void onCheckReplyFinished();
+    void onLatestPageFinished();
+    void onAssetsPageFinished();
     void onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
     void onDownloadReadyRead();
     void onDownloadFinished();
     void onChangelogReplyFinished();
 
 private:
+    using ReplyHandler = void (UpdateManager::*)();
+    void sendCheckRequest(const QString &url, ReplyHandler handler);
+    void applyRelease(const QString &tag, const QString &notes, const QString &installerUrl, const QString &sha256);
+    void finishCheck(bool answered, const QString &failureMessage = {});
     static bool isNewerVersion(const QString &latest, const QString &current);
     void loadCachedChangelog();
     void removeDownloadedFile();

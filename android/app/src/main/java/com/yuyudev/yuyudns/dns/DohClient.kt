@@ -54,7 +54,10 @@ internal fun socksClient(base: OkHttpClient, port: Int, resolveLocally: Boolean)
  * - Cloudflare WARP trace & keep-alive ping
  * - Live GitHub Changelog & Releases update check
  */
-class DohClient {
+class DohClient(
+    private val githubApi: String = "https://api.github.com/repos/Dreaminqs/YuYuDns",
+    private val githubWeb: String = "https://github.com/Dreaminqs/YuYuDns"
+) {
 
     private data class CacheEntry(val response: ByteArray, val expiresAtMs: Long)
 
@@ -339,47 +342,60 @@ class DohClient {
 
     suspend fun checkGitHubUpdate(currentVersion: String): ReleaseUpdateInfo = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url("https://api.github.com/repos/Dreaminqs/YuYuDns/releases/latest")
+            .url("$githubApi/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "YuYuDNS-Android/1.1.8")
             .get()
             .build()
         try {
             activeClient().newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext ReleaseUpdateInfo()
+                // The API is limited per address, and users of a tunnel share theirs with many others. The pages are not.
+                if (!resp.isSuccessful) return@withContext checkReleasePage(currentVersion)
                 val obj = JSONObject(resp.body?.string().orEmpty())
                 val tag = obj.optString("tag_name").trim()
                 val notes = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets") ?: JSONArray()
-                val isX86 = Build.SUPPORTED_ABIS.any { it.contains("x86", ignoreCase = true) }
-                var preferredApk = ""
-                var fallbackApk = ""
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val name = a.optString("name")
-                    if (!name.endsWith(".apk", ignoreCase = true)) continue
-                    val url = a.optString("browser_download_url")
-                    if (fallbackApk.isEmpty()) fallbackApk = url
-                    val isX86Asset = name.contains("x86", ignoreCase = true)
-                    if (isX86 && isX86Asset) {
-                        preferredApk = url
-                        break
-                    } else if (!isX86 && !isX86Asset) {
-                        preferredApk = url
-                        break
-                    }
+                val files = List(assets.length()) { i ->
+                    assets.getJSONObject(i).let { it.optString("name") to it.optString("browser_download_url") }
                 }
-                val apkUrl = preferredApk.ifEmpty { fallbackApk }
                 ReleaseUpdateInfo(
                     latestVersion = tag,
                     releaseNotes = notes,
-                    apkDownloadUrl = apkUrl,
+                    apkDownloadUrl = apkFor(files),
                     updateAvailable = isNewerVersion(tag, currentVersion)
                 )
             }
         } catch (_: Exception) {
             ReleaseUpdateInfo()
         }
+    }
+
+    /** The address of the APK for this device among (name, address) pairs, or an empty string. */
+    private fun apkFor(files: List<Pair<String, String>>): String {
+        val isX86 = Build.SUPPORTED_ABIS.orEmpty().any { it.contains("x86", ignoreCase = true) }
+        val apks = files.filter { (name, _) -> name.endsWith(".apk", ignoreCase = true) }
+        val best = apks.firstOrNull { (name, _) -> name.contains("x86", ignoreCase = true) == isX86 }
+        return (best ?: apks.firstOrNull())?.second.orEmpty()
+    }
+
+    /** GitHub's release page tells the latest version by where it redirects to. */
+    private fun checkReleasePage(currentVersion: String): ReleaseUpdateInfo {
+        fun page(path: String) = Request.Builder().url("$githubWeb/releases/$path")
+            .header("User-Agent", "YuYuDNS-Android/1.1.8").build()
+
+        val client = activeClient().newBuilder().followRedirects(false).build()
+        val target = client.newCall(page("latest")).execute().use { it.header("Location").orEmpty() }
+        val tag = Regex("/releases/tag/(v?[0-9]+(?:\\.[0-9]+)*)$").find(target)?.groupValues?.get(1)
+            ?: return ReleaseUpdateInfo()
+        if (!isNewerVersion(tag, currentVersion)) return ReleaseUpdateInfo(latestVersion = tag)
+
+        // Without the list of files the app opens the release page instead of downloading
+        val files = runCatching {
+            client.newCall(page("expanded_assets/$tag")).execute().use { if (it.isSuccessful) it.body?.string() else null }
+        }.getOrNull().orEmpty()
+        val apks = Regex("/releases/download/${Regex.escape(tag)}/([\\w.-]+\\.apk)\"").findAll(files)
+            .map { it.groupValues[1] to "$githubWeb/releases/download/$tag/${it.groupValues[1]}" }.toList()
+        return ReleaseUpdateInfo(latestVersion = tag, apkDownloadUrl = apkFor(apks), updateAvailable = true)
     }
 
     private fun isNewerVersion(latest: String, current: String): Boolean {
