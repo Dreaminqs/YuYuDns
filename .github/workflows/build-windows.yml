@@ -39,4 +39,9 @@ jobs:
         shell: cmd
         env:
           YUYU_LIVE_NETWORK_TEST: "1" # this machine is thrown away afterwards
-        run: ctest --test-dir out --timeout 180 --output-on-failure --verbose
+        run: ctest --test-dir out --timeout 180
+
+      - name: Show results
+        if: always()
+        shell: cmd
+        run: type out\tests\*.log

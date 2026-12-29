@@ -9,7 +9,8 @@ function(yuyu_add_test name)
     if(MSVC)
         target_compile_options(${name} PRIVATE /utf-8)
     endif()
-    add_test(NAME ${name} COMMAND ${name})
+    # Without a console the results reach nobody, so they go to a file
+    add_test(NAME ${name} COMMAND ${name} -o ${name}.log,txt)
 endfunction()
 
 yuyu_add_test(tst_ovpnsanitizer
