@@ -1220,7 +1220,7 @@ void DnsEngine::verifyTunDirect(int session, int attempt) {
     nam->setProxy(QNetworkProxy::NoProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
 
     QElapsedTimer timer;
     timer.start();
@@ -1392,7 +1392,7 @@ void DnsEngine::verifyTunnel(int session, int attempt, bool usedHttp2) {
     nam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", static_cast<quint16>(m_proxyPort)));
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
 
     QElapsedTimer timer;
     timer.start();
@@ -1517,7 +1517,7 @@ void DnsEngine::refreshPing() {
     if (!m_pingNam) return;
 
     QNetworkRequest req(QUrl("https://cp.cloudflare.com/generate_204"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     QElapsedTimer timer;
@@ -1676,7 +1676,7 @@ void DnsEngine::runDnsBenchmark() {
         QNetworkRequest req(url);
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QElapsedTimer timer;
@@ -1835,7 +1835,7 @@ void DnsEngine::handleLocalDnsPacket() {
         QNetworkRequest req((QUrl(prof.dohUrl)));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
         req.setRawHeader("Accept", "application/dns-message");
-        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+        req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
         req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
         QNetworkReply *reply = m_dohNam->post(req, payload);
@@ -1961,7 +1961,7 @@ void DnsEngine::testDohDomain(const QString &domain) {
     QNetworkRequest req((QUrl(prof.dohUrl)));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     req.setRawHeader("Accept", "application/dns-message");
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     QElapsedTimer timer;
@@ -2362,7 +2362,7 @@ void DnsEngine::refreshVpnGateServers() {
 
     auto *nam = new QNetworkAccessManager(this);
     QNetworkRequest req(QUrl("http://www.vpngate.net/api/iphone/"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     QNetworkReply *reply = nam->get(req);
@@ -2624,7 +2624,7 @@ void DnsEngine::verifyVpnGateDirect(int session, int attempt) {
     nam->setProxy(QNetworkProxy::NoProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
 
     QElapsedTimer timer;
     timer.start();
@@ -2817,7 +2817,7 @@ void DnsEngine::postDohQuery(const QString &url, const QByteArray &wire,
     QNetworkRequest req((QUrl(url)));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     req.setRawHeader("Accept", "application/dns-message");
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, true);
 
     QNetworkReply *reply = m_dohNam->post(req, wire);
@@ -2901,7 +2901,7 @@ void DnsEngine::verifyByeDpi(int session, int attempt) {
     nam->setProxy(httpProxy);
 
     QNetworkRequest req(QUrl("https://www.cloudflare.com/cdn-cgi/trace"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9");
 
     QElapsedTimer timer;
     timer.start();

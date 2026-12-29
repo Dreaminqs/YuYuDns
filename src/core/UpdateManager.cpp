@@ -52,7 +52,7 @@ void UpdateManager::checkForUpdates(bool silent) {
 
 void UpdateManager::sendCheckRequest(const QString &url, ReplyHandler handler) {
     QNetworkRequest req((QUrl(url)));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9 (Windows NT 10.0; Win64; x64)");
     if (url.startsWith(m_githubApi)) req.setRawHeader("Accept", "application/vnd.github+json");
     // The release page tells the latest version by where it redirects to
     const bool follow = handler != &UpdateManager::onLatestPageFinished;
@@ -261,7 +261,7 @@ void UpdateManager::startDownloadAndInstall() {
     emit statusMessageChanged();
 
     QNetworkRequest req((QUrl(m_downloadUrl)));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9 (Windows NT 10.0; Win64; x64)");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     m_downloadReply = m_netManager.get(req);
@@ -433,7 +433,7 @@ void UpdateManager::fetchChangelog(bool forceRefresh) {
     emit changelogChanged();
 
     QNetworkRequest req(QUrl("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25"));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.8 (Windows NT 10.0; Win64; x64)");
+    req.setHeader(QNetworkRequest::UserAgentHeader, "YuYuDNS/1.1.9 (Windows NT 10.0; Win64; x64)");
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 

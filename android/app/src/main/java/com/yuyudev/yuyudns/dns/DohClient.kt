@@ -92,7 +92,7 @@ class DohClient(
         return Request.Builder()
             .url(url)
             .header("Accept", "application/dns-message")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .post(wire.toRequestBody(dnsMediaType))
             .build()
     }
@@ -187,7 +187,7 @@ class DohClient(
     suspend fun checkDirectTrace(): TraceResult = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -219,7 +219,7 @@ class DohClient(
             .build()
         val req = Request.Builder()
             .url("http://www.vpngate.net/api/iphone/")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         val sb = StringBuilder()
@@ -260,7 +260,7 @@ class DohClient(
         }
         val req = Request.Builder()
             .url("https://www.cloudflare.com/cdn-cgi/trace")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -289,7 +289,7 @@ class DohClient(
     suspend fun measurePing(): Int = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://cp.cloudflare.com/generate_204")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         val t0 = System.nanoTime()
@@ -307,7 +307,7 @@ class DohClient(
         val req = Request.Builder()
             .url("https://api.github.com/repos/Dreaminqs/YuYuDns/commits?per_page=25")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         try {
@@ -344,7 +344,7 @@ class DohClient(
         val req = Request.Builder()
             .url("$githubApi/releases/latest")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8")
+            .header("User-Agent", "YuYuDNS-Android/1.1.9")
             .get()
             .build()
         try {
@@ -381,7 +381,7 @@ class DohClient(
     /** GitHub's release page tells the latest version by where it redirects to. */
     private fun checkReleasePage(currentVersion: String): ReleaseUpdateInfo {
         fun page(path: String) = Request.Builder().url("$githubWeb/releases/$path")
-            .header("User-Agent", "YuYuDNS-Android/1.1.8").build()
+            .header("User-Agent", "YuYuDNS-Android/1.1.9").build()
 
         val client = activeClient().newBuilder().followRedirects(false).build()
         val target = client.newCall(page("latest")).execute().use { it.header("Location").orEmpty() }
