@@ -1,0 +1,42 @@
+name: Build and test YuYuDNS for Windows
+
+on:
+  push:
+    branches: [ main, "fix/**" ]
+    paths:
+      - "src/**"
+      - "qml/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.2"
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DYUYU_BUILD_TESTS=ON || exit /b 1
+          cmake --build out || exit /b 1
+
+      - name: Test
+        shell: cmd
+        env:
+          YUYU_LIVE_NETWORK_TEST: "1" # this machine is thrown away afterwards
+        run: ctest --test-dir out --timeout 180 --output-on-failure --verbose

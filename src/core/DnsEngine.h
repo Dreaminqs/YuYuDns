@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AdapterDns.h"
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -294,7 +296,6 @@ private:
     QProcess *m_byeDpiProc = nullptr;
     HttpProxyBridge *m_httpBridge = nullptr;
     bool m_dohFallbackReported = false;
-    bool m_byeDpiDnsApplied = false;
     struct HostCacheEntry {
         QString ip;
         qint64 expiresAtMs = 0;
@@ -327,7 +328,7 @@ private:
     quint64 m_savedPhysLuidValue = 0;
     quint32 m_savedPhysNextHopIpv4 = 0;
     QString m_savedPhysGuidStr;
-    QString m_savedPhysStaticDns;
+    AdapterDnsBackup m_adapterDnsBackup;
     QString m_savedEndpointIp;
 
     QTimer *m_uptimeTimer = nullptr;

@@ -24,18 +24,25 @@ yuyu_add_test(tst_vpngatelist
 yuyu_add_test(tst_winproxy
     ${PROJECT_SOURCE_DIR}/src/core/WinProxy.cpp)
 target_link_libraries(tst_winproxy PRIVATE wininet)
+yuyu_add_test(tst_adapterdns
+    ${PROJECT_SOURCE_DIR}/src/core/AdapterDns.cpp)
 yuyu_add_test(tst_httpproxybridge
     ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.h
     ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.cpp)
-yuyu_add_test(tst_dnsengine
-    ${PROJECT_SOURCE_DIR}/src/core/DnsEngine.h
-    ${PROJECT_SOURCE_DIR}/src/core/DnsEngine.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.h
-    ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/OvpnSanitizer.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/VpnGateList.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/WinProxy.cpp)
-target_link_libraries(tst_dnsengine PRIVATE iphlpapi ws2_32 wininet comdlg32 user32)
+foreach(engine_test tst_dnsengine tst_livenetwork)
+    yuyu_add_test(${engine_test}
+        ${PROJECT_SOURCE_DIR}/src/core/DnsEngine.h
+        ${PROJECT_SOURCE_DIR}/src/core/DnsEngine.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/AdapterDns.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.h
+        ${PROJECT_SOURCE_DIR}/src/core/HttpProxyBridge.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/OvpnSanitizer.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/VpnGateList.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/WinProxy.cpp)
+    target_link_libraries(${engine_test} PRIVATE iphlpapi ws2_32 wininet comdlg32 user32)
+endforeach()
+# Both use the fake engines below, and only one of them at a time may change the network
+set_tests_properties(tst_dnsengine tst_livenetwork PROPERTIES RUN_SERIAL TRUE)
 
 # Stand-ins for the tunnel engines: they start, do nothing and exit on their own
 foreach(engine usque ciadpi)
@@ -44,4 +51,6 @@ foreach(engine usque ciadpi)
         OUTPUT_NAME ${engine}
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
     add_dependencies(tst_dnsengine fake_${engine})
+    add_dependencies(tst_livenetwork fake_${engine})
 endforeach()
+configure_file(${PROJECT_SOURCE_DIR}/bin/wintun.dll ${CMAKE_CURRENT_BINARY_DIR}/bin/wintun.dll COPYONLY)

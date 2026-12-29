@@ -16,6 +16,7 @@
 #endif
 
 #include "DnsEngine.h"
+#include "AdapterDns.h"
 #include "HttpProxyBridge.h"
 #include "OvpnSanitizer.h"
 #include "WinProxy.h"
@@ -156,26 +157,22 @@ static bool findBestPhysicalDefaultRoute(PhysicalRouteInfo &outInfo) {
     return true;
 }
 
-static QString queryStaticDnsForGuid(const GUID &guid) {
-    DNS_INTERFACE_SETTINGS settings{};
-    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-    if (GetInterfaceDnsSettings(guid, &settings) == NO_ERROR) {
-        QString res = settings.NameServer ? QString::fromWCharArray(settings.NameServer).trimmed() : QString();
-        FreeInterfaceDnsSettings(&settings);
-        return res;
-    }
-    return QString();
-}
-
 static bool setDnsForGuid(const GUID &guid, const QString &commaSeparatedDns) {
     DNS_INTERFACE_SETTINGS settings{};
     settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
     settings.Flags = DNS_SETTING_NAMESERVER;
 
+    // An empty string returns the adapter to the servers from DHCP
     std::wstring wNs = commaSeparatedDns.trimmed().toStdWString();
-    settings.NameServer = wNs.empty() ? nullptr : const_cast<PWSTR>(wNs.c_str());
+    settings.NameServer = wNs.data();
 
     return SetInterfaceDnsSettings(guid, &settings) == NO_ERROR;
+}
+
+static bool restoreAdapterDns(const AdapterDnsBackup &backup) {
+    const QUuid quuid(backup.guid);
+    if (quuid.isNull()) return true;
+    return AdapterDns::restore(backup, [&](const QString &servers) { return setDnsForGuid(quuid, servers); });
 }
 
 static void flushWindowsDnsCacheFast() {
@@ -286,6 +283,41 @@ void DnsEngine::prepareForQuit() {
     }
 }
 
+#ifdef _WIN32
+// Undoes what a full-system tunnel left behind. False if the DNS servers could not be put back; the backup then stays.
+static bool restoreTunBackup(QSettings &appCfg) {
+    if (!appCfg.value("TunBackup/dirty", false).toBool()) return true;
+
+    const AdapterDnsBackup dnsBackup = AdapterDns::loadBackup(appCfg);
+    const QString epIp = appCfg.value("TunBackup/endpointIp", "").toString();
+    const quint64 luidVal = appCfg.value("TunBackup/physLuid", 0).toULongLong();
+    const quint32 gwIpv4 = appCfg.value("TunBackup/physGw", 0).toUInt();
+
+    bool dnsRestored = true;
+    if (!dnsBackup.applied.isEmpty()) {
+        dnsRestored = restoreAdapterDns(dnsBackup);
+    } else if (const QUuid quuid(dnsBackup.guid); !quuid.isNull()) {
+        // Left behind by a version up to 1.1.6, which did not record the network
+        setDnsForGuid(quuid, appCfg.value("TunBackup/prevStaticDns").toString());
+    }
+    if (!epIp.isEmpty() && luidVal != 0) {
+        MIB_IPFORWARD_ROW2 r{};
+        InitializeIpForwardEntry(&r);
+        r.InterfaceLuid.Value = luidVal;
+        r.DestinationPrefix.Prefix.si_family = AF_INET;
+        inet_pton(AF_INET, epIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
+        r.DestinationPrefix.PrefixLength = 32;
+        r.NextHop.si_family = AF_INET;
+        r.NextHop.Ipv4.sin_addr.S_un.S_addr = gwIpv4;
+        DeleteIpForwardEntry2(&r);
+    }
+    appCfg.setValue("TunBackup/dirty", !dnsRestored); // try again on the next start
+    appCfg.sync();
+    return dnsRestored;
+}
+
+#endif
+
 void DnsEngine::emergencyRestoreSystemProxyStatic() {
 #ifdef _WIN32
     QSettings appCfg("YuYuDev", "YuYuDNS");
@@ -300,34 +332,7 @@ void DnsEngine::emergencyRestoreSystemProxyStatic() {
                             SMTO_ABORTIFHUNG, 1000, nullptr);
     }
 
-    if (appCfg.value("TunBackup/dirty", false).toBool()) {
-        const QString guidStr = appCfg.value("TunBackup/guid", "").toString();
-        const QString prevNs = appCfg.value("TunBackup/prevStaticDns", "").toString();
-        const QString epIp = appCfg.value("TunBackup/endpointIp", "").toString();
-        const quint64 luidVal = appCfg.value("TunBackup/physLuid", 0).toULongLong();
-        const quint32 gwIpv4 = appCfg.value("TunBackup/physGw", 0).toUInt();
-
-        if (!guidStr.isEmpty()) {
-            const QUuid quuid(guidStr);
-            if (!quuid.isNull()) {
-                const GUID g = quuid;
-                setDnsForGuid(g, prevNs);
-            }
-        }
-        if (!epIp.isEmpty() && luidVal != 0) {
-            MIB_IPFORWARD_ROW2 r{};
-            InitializeIpForwardEntry(&r);
-            r.InterfaceLuid.Value = luidVal;
-            r.DestinationPrefix.Prefix.si_family = AF_INET;
-            inet_pton(AF_INET, epIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
-            r.DestinationPrefix.PrefixLength = 32;
-            r.NextHop.si_family = AF_INET;
-            r.NextHop.Ipv4.sin_addr.S_un.S_addr = gwIpv4;
-            DeleteIpForwardEntry2(&r);
-        }
-        appCfg.setValue("TunBackup/dirty", false);
-        appCfg.sync();
-    }
+    restoreTunBackup(appCfg);
 #endif
 }
 
@@ -801,10 +806,10 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
         return;
     }
 
+    QSettings appCfg("YuYuDev", "YuYuDNS");
     m_savedPhysLuidValue = phys.luid.Value;
     m_savedPhysNextHopIpv4 = phys.gatewayIpv4.S_un.S_addr;
     m_savedPhysGuidStr = QUuid(phys.guid).toString(QUuid::WithBraces);
-    m_savedPhysStaticDns = queryStaticDnsForGuid(phys.guid);
     m_savedEndpointIp = endpointIp;
 
     const DnsProfile &prof = m_profiles[qBound(0, m_selectedProfileIndex, m_profiles.size() - 1)];
@@ -826,10 +831,10 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
     DeleteIpForwardEntry2(&epRoute);
     CreateIpForwardEntry2(&epRoute);
 
-    QSettings appCfg("YuYuDev", "YuYuDNS");
+    m_adapterDnsBackup = AdapterDns::snapshot(m_savedPhysGuidStr, dns1 + "," + dns2);
+
     appCfg.setValue("TunBackup/dirty", true);
-    appCfg.setValue("TunBackup/guid", m_savedPhysGuidStr);
-    appCfg.setValue("TunBackup/prevStaticDns", m_savedPhysStaticDns);
+    AdapterDns::saveBackup(appCfg, m_adapterDnsBackup);
     appCfg.setValue("TunBackup/endpointIp", m_savedEndpointIp);
     appCfg.setValue("TunBackup/physLuid", m_savedPhysLuidValue);
     appCfg.setValue("TunBackup/physGw", m_savedPhysNextHopIpv4);
@@ -1046,13 +1051,7 @@ void DnsEngine::teardownNativeTunRoutesAndDns() {
     if (!m_tunRoutesApplied) return;
     m_tunRoutesApplied = false;
 
-    if (!m_savedPhysGuidStr.isEmpty()) {
-        const QUuid quuid(m_savedPhysGuidStr);
-        if (!quuid.isNull()) {
-            const GUID physGuid = quuid;
-            setDnsForGuid(physGuid, m_savedPhysStaticDns);
-        }
-    }
+    const bool dnsRestored = restoreAdapterDns(m_adapterDnsBackup);
 
     if (!m_savedEndpointIp.isEmpty() && m_savedPhysLuidValue != 0) {
         MIB_IPFORWARD_ROW2 r{};
@@ -1067,7 +1066,7 @@ void DnsEngine::teardownNativeTunRoutesAndDns() {
     }
 
     QSettings appCfg("YuYuDev", "YuYuDNS");
-    appCfg.setValue("TunBackup/dirty", false);
+    appCfg.setValue("TunBackup/dirty", !dnsRestored); // try again on exit or on the next start
     appCfg.sync();
     flushWindowsDnsCacheFast();
 #endif
@@ -1893,10 +1892,6 @@ void DnsEngine::resetSystemAdapterDns() {
     }
 
     if (setDnsForGuid(phys.guid, QString())) {
-        QSettings appCfg("YuYuDev", "YuYuDNS");
-        appCfg.setValue("TunBackup/dirty", false);
-        appCfg.sync();
-
         setSystemFeedback(trMsg("Windows DNS ayarları otomatik (DHCP) varsayılana sıfırlandı.",
                                 "Windows DNS reset to automatic (DHCP) defaults."), true);
         refreshSystemAdapterInfo();
@@ -2625,22 +2620,6 @@ void DnsEngine::stopByeDpiProcess() {
         }
         proc->deleteLater();
     }
-#ifdef _WIN32
-    if (m_byeDpiDnsApplied) {
-        m_byeDpiDnsApplied = false;
-        if (!m_savedPhysGuidStr.isEmpty()) {
-            const QUuid quuid(m_savedPhysGuidStr);
-            if (!quuid.isNull()) {
-                const GUID physGuid = quuid;
-                setDnsForGuid(physGuid, m_savedPhysStaticDns);
-            }
-        }
-        QSettings appCfg("YuYuDev", "YuYuDNS");
-        appCfg.setValue("TunBackup/dirty", false);
-        appCfg.sync();
-        flushWindowsDnsCacheFast();
-    }
-#endif
 }
 
 void DnsEngine::startHttpToSocksBridge() {

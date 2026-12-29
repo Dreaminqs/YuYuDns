@@ -39,6 +39,8 @@ qt_add_executable(YuYuDNS
     src/core/VpnGateList.cpp
     src/core/WinProxy.h
     src/core/WinProxy.cpp
+    src/core/AdapterDns.h
+    src/core/AdapterDns.cpp
     app.rc
 )
 
