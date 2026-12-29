@@ -806,7 +806,16 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
         return;
     }
 
+    // A new backup would take leftover servers for the user's own and lose the original ones
     QSettings appCfg("YuYuDev", "YuYuDNS");
+    if (!restoreTunBackup(appCfg)) {
+        m_connecting = false;
+        emit connectionStateChanged();
+        setStatus(trMsg("Önceki DNS ayarları geri yüklenemedi. Windows DNS'ini sıfırlayıp tekrar deneyin.",
+                        "The previous DNS settings could not be restored. Reset the Windows DNS and try again."));
+        return;
+    }
+
     m_savedPhysLuidValue = phys.luid.Value;
     m_savedPhysNextHopIpv4 = phys.gatewayIpv4.S_un.S_addr;
     m_savedPhysGuidStr = QUuid(phys.guid).toString(QUuid::WithBraces);
