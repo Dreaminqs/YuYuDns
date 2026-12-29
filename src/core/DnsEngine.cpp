@@ -1133,6 +1133,7 @@ void DnsEngine::watchNetworkChanges() {
     m_networkChangeTimer->setSingleShot(true);
     m_networkChangeTimer->setInterval(500);
     connect(m_networkChangeTimer, &QTimer::timeout, this, [this]() {
+        followPhysicalNetwork();
         if (m_connected || isLinkDown()) refreshPing();
     });
 #ifdef _WIN32
