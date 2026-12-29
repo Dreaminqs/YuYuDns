@@ -2,6 +2,9 @@
 
 #include <QHostInfo>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QUdpSocket>
 #include <QUuid>
 #include <winsock2.h>
 #include <ws2ipdef.h>
@@ -84,6 +87,25 @@ class TestLiveNetwork : public QObject {
         }
         FreeMibTable(table);
         return found;
+    }
+
+    // An address of the network that the user is about to leave
+    bool borrowAddress(MIB_UNICASTIPADDRESS_ROW &row, const QString &address) {
+        MIB_IPFORWARD_ROW2 home{};
+        if (!physicalDefaultRoute(home)) return false;
+        InitializeUnicastIpAddressEntry(&row);
+        row.InterfaceLuid = home.InterfaceLuid;
+        row.Address.Ipv4.sin_family = AF_INET;
+        row.Address.Ipv4.sin_addr.s_addr = htonl(QHostAddress(address).toIPv4Address());
+        row.OnLinkPrefixLength = 32;
+        row.SkipAsSource = TRUE;
+        row.DadState = IpDadStatePreferred;
+        return CreateUnicastIpAddressEntry(&row) == NO_ERROR;
+    }
+    QHostAddress ownAddress() {
+        QUdpSocket s;
+        s.connectToHost(QHostAddress("192.0.2.77"), 9); // sends nothing, only picks the address
+        return s.waitForConnected(1000) ? s.localAddress() : QHostAddress();
     }
 
 private slots:
@@ -181,6 +203,53 @@ private slots:
         QCOMPARE(endpointGateway(), quint32(0));
         QCOMPARE(get("AAAA/NameServer"), QString());
         QCOMPARE(get("NameServer"), QString());
+        QTRY_COMPARE(activeServers(), dhcpServers);
+    }
+
+    // usque does not notice that its connection died with the old network. It must be made to connect again.
+    void makesTheEngineLeaveTheOldNetwork() {
+        const QString oldAddress = "198.51.100.7"; // reserved for documentation
+        MIB_UNICASTIPADDRESS_ROW borrowed{};
+        QVERIFY(borrowAddress(borrowed, oldAddress));
+        const auto giveBack = qScopeGuard([&]() { DeleteUnicastIpAddressEntry(&borrowed); });
+        const QHostAddress self = ownAddress();
+        QTcpServer server;
+        QVERIFY(server.listen(self));
+        QList<QTcpSocket *> connections;
+        connect(&server, &QTcpServer::newConnection, &server, [&]() { connections << server.nextPendingConnection(); });
+        qputenv("YUYU_FAKE_SERVER", QString("%1 %2 %3").arg(self.toString()).arg(server.serverPort()).arg(oldAddress).toLatin1());
+        const auto unset = qScopeGuard([]() { qunsetenv("YUYU_FAKE_SERVER"); });
+
+        DnsEngine e;
+        connectAndWait(e);
+        if (QTest::currentTestFailed()) return;
+        QTRY_COMPARE(connections.size(), 1);
+        QCOMPARE(connections[0]->peerAddress(), QHostAddress(oldAddress));
+
+        MIB_IPFORWARD_ROW2 home{};
+        QVERIFY(physicalDefaultRoute(home));
+        QCOMPARE(DeleteUnicastIpAddressEntry(&borrowed), DWORD(NO_ERROR));
+        QCOMPARE(DeleteIpForwardEntry2(&home), DWORD(NO_ERROR));
+        QCOMPARE(CreateIpForwardEntry2(&home), DWORD(NO_ERROR));
+        QTRY_COMPARE_WITH_TIMEOUT(connections.size(), 2, 4000);
+        QVERIFY(e.isConnecting()); // the tunnel was kept
+
+        // Another change of network that leaves the connection alone must not cut it
+        QCOMPARE(DeleteIpForwardEntry2(&home), DWORD(NO_ERROR));
+        QCOMPARE(CreateIpForwardEntry2(&home), DWORD(NO_ERROR));
+        QTest::qWait(1500);
+        QCOMPARE(connections.size(), 2);
+
+        // On the same network it is cut once the checks fail
+        e.m_connecting = false;
+        e.m_connected = true;
+        e.handleProbeResult(e.m_sessionCounter, true, 5);
+        e.handleProbeResult(e.m_sessionCounter, false, 0);
+        QTest::qWait(500);
+        QCOMPARE(connections.size(), 2);
+        e.handleProbeResult(e.m_sessionCounter, false, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(connections.size(), 3, 4000);
+        e.disconnectTunnel();
         QTRY_COMPARE(activeServers(), dhcpServers);
     }
 

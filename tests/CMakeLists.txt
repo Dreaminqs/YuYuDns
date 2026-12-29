@@ -51,6 +51,7 @@ foreach(engine usque ciadpi)
     set_target_properties(fake_${engine} PROPERTIES
         OUTPUT_NAME ${engine}
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
+    target_link_libraries(fake_${engine} PRIVATE ws2_32)
     add_dependencies(tst_dnsengine fake_${engine})
     add_dependencies(tst_livenetwork fake_${engine})
 endforeach()

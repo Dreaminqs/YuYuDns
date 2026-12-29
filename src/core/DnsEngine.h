@@ -268,6 +268,7 @@ private:
     bool isLinkDown() const { return m_connecting && m_linkDownSession == m_sessionCounter; }
 
     friend class TestDnsEngine;
+    friend class TestLiveNetwork;
 
     QString m_language = "tr";
     bool m_connected = false;
