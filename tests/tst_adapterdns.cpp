@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include "AdapterDns.h"
+#include "readonlykey.h"
 
 // Works on a made-up adapter in a throwaway key, never on the real network settings.
 class TestAdapterDns : public QObject {
@@ -114,6 +115,21 @@ private slots:
         const auto b = AdapterDns::snapshot(guid, ours, root);
         set("NameServer", ours);
         QVERIFY(!AdapterDns::restore(b, [](const QString &) { return false; }, root));
+    }
+
+    void reportsANetworkThatCannotBeWritten() {
+        connectedTo("A1", "");
+        const auto b = AdapterDns::snapshot(guid, ours, root);
+        set("NameServer", ours);
+        switchNetwork("B2");
+        {
+            const QString path = "Software\\YuYuDNS-AdapterDnsTest\\" + guid + "\\A1";
+            const ReadOnlyKey locked(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t *>(path.utf16()));
+            QVERIFY(!restore(b));
+            QCOMPARE(get("A1/NameServer"), ours);
+        }
+        QVERIFY(restore(b)); // a later attempt still knows what to put back
+        QCOMPARE(get("A1/NameServer"), QString());
     }
 
     void backupSurvivesARestart() {

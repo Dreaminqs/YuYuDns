@@ -10,6 +10,7 @@
 #include <shlobj.h>
 
 #include "DnsEngine.h"
+#include "readonlykey.h"
 
 // Starts the full-system tunnel (with a fake engine) on the real network adapter. It cuts the connection for a few
 // seconds and needs administrator rights, so it only runs where YUYU_LIVE_NETWORK_TEST is set: on disposable machines.
@@ -133,23 +134,30 @@ private slots:
     }
 
     void keepsTheBackupWhenItCannotBeRestored() {
-        const QString gone = "{00000000-0000-0000-0000-00000000DEAD}"; // no such adapter, so writing to it fails
-        QSettings(adapterKey(gone), QSettings::NativeFormat).setValue("NameServer", ours);
-        const auto removeKey = qScopeGuard([&]() { QSettings(adapterKey(gone), QSettings::NativeFormat).clear(); });
-        const AdapterDnsBackup backup{gone, ours, {{"", "9.9.9.9"}}};
+        const QString other = "{00000000-0000-0000-0000-00000000DEAD}"; // made-up adapter
+        const QString key = adapterKey(other);
+        QSettings(key, QSettings::NativeFormat).setValue("AAAA/NameServer", ours);
+        const auto removeKey = qScopeGuard([&]() { QSettings(key, QSettings::NativeFormat).clear(); });
+        const AdapterDnsBackup backup{other, ours, {{"AAAA", "9.9.9.9"}}};
         {
             QSettings cfg("YuYuDev", "YuYuDNS");
             AdapterDns::saveBackup(cfg, backup);
             cfg.setValue("TunBackup/dirty", true);
         }
-        DnsEngine e;
-        e.setConnectionMode(DnsEngine::ModeFullSystemTun);
-        e.connectTunnel();
-        const QSettings cfg("YuYuDev", "YuYuDNS");
-        QVERIFY(AdapterDns::loadBackup(cfg) == backup);
-        QVERIFY(cfg.value("TunBackup/dirty").toBool());
-        QVERIFY(!e.isConnecting());
-        QCOMPARE(activeServers(), dhcpServers);
+        {
+            const QString path = key.section('\\', 1) + "\\AAAA";
+            const ReadOnlyKey locked(HKEY_LOCAL_MACHINE, reinterpret_cast<const wchar_t *>(path.utf16()));
+            DnsEngine e;
+            e.setConnectionMode(DnsEngine::ModeFullSystemTun);
+            e.connectTunnel();
+            const QSettings cfg("YuYuDev", "YuYuDNS");
+            QVERIFY(AdapterDns::loadBackup(cfg) == backup);
+            QVERIFY(cfg.value("TunBackup/dirty").toBool());
+            QVERIFY(!e.isConnecting());
+            QCOMPARE(activeServers(), dhcpServers);
+        }
+        DnsEngine::emergencyRestoreSystemProxyStatic();
+        QCOMPARE(QSettings(key, QSettings::NativeFormat).value("AAAA/NameServer").toString(), QString("9.9.9.9"));
     }
 };
 
