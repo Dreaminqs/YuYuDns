@@ -30,6 +30,11 @@ AdapterDnsBackup snapshot(const QString &guid, const QString &applied, const QSt
     return backup;
 }
 
+bool isApplied(const AdapterDnsBackup &backup, const QString &interfacesKey) {
+    const QSettings adapter(interfacesKey + '\\' + backup.guid, QSettings::NativeFormat);
+    return serverList(adapter.value(kServers).toString()) == serverList(backup.applied);
+}
+
 bool restore(const AdapterDnsBackup &backup, const std::function<bool(const QString &)> &setConnected,
              const QString &interfacesKey) {
     const QStringList applied = serverList(backup.applied);

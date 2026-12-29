@@ -110,6 +110,19 @@ private slots:
         QCOMPARE(get("NameServer"), QString("9.9.9.9"));
     }
 
+    void noticesThatANewNetworkLacksOurServers() {
+        connectedTo("A1", "");
+        const auto b = AdapterDns::snapshot(guid, ours, root);
+        set("NameServer", "1.1.1.1 1.0.0.1"); // Windows separates them in either way
+        QVERIFY(AdapterDns::isApplied(b, root));
+        switchNetwork("B2");
+        QVERIFY(!AdapterDns::isApplied(b, root));
+        set("NameServer", ours);
+        QVERIFY(restore(b));
+        QCOMPARE(get("NameServer"), QString()); // B2 was unknown when the tunnel started
+        QCOMPARE(get("A1/NameServer"), QString());
+    }
+
     void reportsAFailedWrite() {
         connectedTo("A1", "");
         const auto b = AdapterDns::snapshot(guid, ours, root);

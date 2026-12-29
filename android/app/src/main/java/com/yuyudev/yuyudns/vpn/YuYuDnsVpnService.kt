@@ -51,6 +51,10 @@ class YuYuDnsVpnService : VpnService() {
         private const val TUN_CLIENT_IP = "10.202.0.1"
         private const val TUN_DNS_IP = "10.202.0.2"
 
+        /** Android itself uses SERVICE_INTERFACE for "Always-on VPN", and null when it restarts the service. */
+        fun asksToConnect(action: String?): Boolean =
+            action == null || action == ACTION_CONNECT || action == SERVICE_INTERFACE
+
         fun start(context: Context) {
             val intent = Intent(context, YuYuDnsVpnService::class.java).setAction(ACTION_CONNECT)
             context.startForegroundService(intent)
@@ -95,16 +99,15 @@ class YuYuDnsVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_DISCONNECT -> {
-                stopShield()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_CONNECT, null -> {
-                startForegroundCompat(buildNotification(connecting = true))
-                startShield()
-            }
+        val action = intent?.action
+        if (action == ACTION_DISCONNECT) {
+            stopShield()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (asksToConnect(action)) {
+            startForegroundCompat(buildNotification(connecting = true))
+            startShield()
         }
         return START_STICKY
     }

@@ -56,6 +56,36 @@ class TestLiveNetwork : public QObject {
         set("DhcpNetworkHint", to);
     }
 
+    // The next hop of the route that keeps the tunnel's own traffic out of the tunnel, 0 without such a route
+    static quint32 endpointGateway() {
+        PMIB_IPFORWARD_TABLE2 table = nullptr;
+        if (GetIpForwardTable2(AF_INET, &table) != NO_ERROR) return 0;
+        quint32 gateway = 0;
+        for (ULONG i = 0; i < table->NumEntries; ++i) {
+            const auto &r = table->Table[i];
+            if (r.DestinationPrefix.PrefixLength == 32
+                && ntohl(r.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr) == QHostAddress("192.0.2.1").toIPv4Address()) {
+                gateway = r.NextHop.Ipv4.sin_addr.s_addr;
+            }
+        }
+        FreeMibTable(table);
+        return gateway;
+    }
+    bool physicalDefaultRoute(MIB_IPFORWARD_ROW2 &row) {
+        PMIB_IPFORWARD_TABLE2 table = nullptr;
+        if (GetIpForwardTable2(AF_INET, &table) != NO_ERROR) return false;
+        bool found = false;
+        for (ULONG i = 0; i < table->NumEntries && !found; ++i) {
+            GUID id{};
+            ConvertInterfaceLuidToGuid(&table->Table[i].InterfaceLuid, &id);
+            found = table->Table[i].DestinationPrefix.PrefixLength == 0
+                    && QUuid(id).toString(QUuid::WithBraces).compare(guid, Qt::CaseInsensitive) == 0;
+            if (found) row = table->Table[i];
+        }
+        FreeMibTable(table);
+        return found;
+    }
+
 private slots:
     void initTestCase() {
         if (!qEnvironmentVariableIsSet("YUYU_LIVE_NETWORK_TEST")) QSKIP("Changes the real network settings");
@@ -119,6 +149,39 @@ private slots:
         QTRY_COMPARE(activeServers(), dhcpServers);
         QCOMPARE(get("AAAA/NameServer"), QString());
         QCOMPARE(get("NameServer"), QString());
+    }
+
+    void followsTheUserToAnotherNetwork() {
+        set("DhcpNetworkHint", "AAAA");
+        DnsEngine e;
+        connectAndWait(e);
+        if (QTest::currentTestFailed()) return;
+        MIB_IPFORWARD_ROW2 home{};
+        QVERIFY(physicalDefaultRoute(home));
+        const quint32 homeGateway = home.NextHop.Ipv4.sin_addr.s_addr;
+        QCOMPARE(endpointGateway(), homeGateway);
+
+        // Another network: a different gateway, and servers from DHCP
+        MIB_IPFORWARD_ROW2 other = home;
+        other.NextHop.Ipv4.sin_addr.s_addr = htonl(ntohl(homeGateway) + 1);
+        const auto goHome = qScopeGuard([&]() {
+            DeleteIpForwardEntry2(&other);
+            CreateIpForwardEntry2(&home);
+        });
+        moveToNetwork("BBBB");
+        set("NameServer", "");
+        QCOMPARE(DeleteIpForwardEntry2(&home), DWORD(NO_ERROR));
+        QCOMPARE(CreateIpForwardEntry2(&other), DWORD(NO_ERROR));
+
+        QTRY_COMPARE_WITH_TIMEOUT(endpointGateway(), quint32(other.NextHop.Ipv4.sin_addr.s_addr), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(get("NameServer"), ours, 5000);
+        QVERIFY(e.isConnecting()); // the tunnel was kept
+
+        e.disconnectTunnel();
+        QCOMPARE(endpointGateway(), quint32(0));
+        QCOMPARE(get("AAAA/NameServer"), QString());
+        QCOMPARE(get("NameServer"), QString());
+        QTRY_COMPARE(activeServers(), dhcpServers);
     }
 
     void cleansUpAfterACrash() {

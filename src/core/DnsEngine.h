@@ -242,6 +242,10 @@ private:
     void launchNativeTunProcess(const QString &exePath, const QString &configPath, int session);
     bool configureNativeTunRoutesAndDns(const QString &endpointIp, const QString &dns1, const QString &dns2);
     void teardownNativeTunRoutesAndDns();
+    void saveTunBackup();
+    void followPhysicalNetwork();
+    void watchNetworkChanges();
+    void stopWatchingNetworkChanges();
     void verifyTunnel(int session, int attempt, bool usedHttp2);
     void verifyTunDirect(int session, int attempt);
     void stopUsqueProcess();
@@ -259,6 +263,11 @@ private:
     QString trMsg(const QString &tr, const QString &en) const;
     void setStatus(const QString &msg);
     void setSystemFeedback(const QString &msg, bool ok);
+    void handleProbeResult(int session, bool answered, int latencyMs);
+    // The tunnel was up but nothing gets through now. It is left running, so the engine can recover and nothing leaks.
+    bool isLinkDown() const { return m_connecting && m_linkDownSession == m_sessionCounter; }
+
+    friend class TestDnsEngine;
 
     QString m_language = "tr";
     bool m_connected = false;
@@ -334,7 +343,14 @@ private:
     QTimer *m_uptimeTimer = nullptr;
     QTimer *m_keepaliveTimer = nullptr;
     QTimer *m_restartTimer = nullptr;
+    QTimer *m_networkChangeTimer = nullptr;
+    void *m_networkChangeHandle = nullptr;
     qint64 m_connectedSinceEpochSec = 0;
+
+    int m_probedSession = -1; // the session that has answered a check, and the checks it has failed since
+    int m_failedProbes = 0;
+    int m_linkDownSession = -1;
+    QString m_statusBeforeLinkDown;
 
     QUdpSocket *m_dohUdpSocket = nullptr;
     bool m_localDohActive = false;

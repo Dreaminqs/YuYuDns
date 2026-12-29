@@ -43,6 +43,13 @@
 #include <QUuid>
 #include <QVariantMap>
 
+namespace {
+
+constexpr int kProbeIntervalMs = 25000;
+constexpr int kProbeIntervalSuspiciousMs = 5000;
+
+} // namespace
+
 #ifdef _WIN32
 namespace {
 
@@ -157,6 +164,21 @@ static bool findBestPhysicalDefaultRoute(PhysicalRouteInfo &outInfo) {
     return true;
 }
 
+// Keeps the tunnel's own traffic to its server on the physical network instead of inside the tunnel
+static MIB_IPFORWARD_ROW2 endpointRoute(const QString &endpointIp, quint64 physLuid, quint32 gatewayIpv4) {
+    MIB_IPFORWARD_ROW2 r{};
+    InitializeIpForwardEntry(&r);
+    r.InterfaceLuid.Value = physLuid;
+    r.DestinationPrefix.Prefix.si_family = AF_INET;
+    inet_pton(AF_INET, endpointIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
+    r.DestinationPrefix.PrefixLength = 32;
+    r.NextHop.si_family = AF_INET;
+    r.NextHop.Ipv4.sin_addr.S_un.S_addr = gatewayIpv4;
+    r.Metric = 1;
+    r.Protocol = MIB_IPPROTO_NETMGMT;
+    return r;
+}
+
 static bool setDnsForGuid(const GUID &guid, const QString &commaSeparatedDns) {
     DNS_INTERFACE_SETTINGS settings{};
     settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
@@ -251,9 +273,9 @@ DnsEngine::DnsEngine(QObject *parent)
     });
 
     m_keepaliveTimer = new QTimer(this);
-    m_keepaliveTimer->setInterval(25000);
+    m_keepaliveTimer->setInterval(kProbeIntervalMs);
     connect(m_keepaliveTimer, &QTimer::timeout, this, [this]() {
-        if (m_connected) {
+        if (m_connected || isLinkDown()) {
             refreshPing();
         }
     });
@@ -262,6 +284,8 @@ DnsEngine::DnsEngine(QObject *parent)
     m_restartTimer->setSingleShot(true);
     m_restartTimer->setInterval(300);
     connect(m_restartTimer, &QTimer::timeout, this, &DnsEngine::connectTunnel);
+
+    watchNetworkChanges();
 
     startLocalDohServer();
     QTimer::singleShot(150, this, &DnsEngine::refreshSystemAdapterInfo);
@@ -273,6 +297,7 @@ DnsEngine::~DnsEngine() {
 
 void DnsEngine::prepareForQuit() {
     m_restartTimer->stop();
+    stopWatchingNetworkChanges();
     stopLocalDohServer();
     stopUsqueProcess();
     stopOpenVpnProcess();
@@ -301,14 +326,7 @@ static bool restoreTunBackup(QSettings &appCfg) {
         setDnsForGuid(quuid, appCfg.value("TunBackup/prevStaticDns").toString());
     }
     if (!epIp.isEmpty() && luidVal != 0) {
-        MIB_IPFORWARD_ROW2 r{};
-        InitializeIpForwardEntry(&r);
-        r.InterfaceLuid.Value = luidVal;
-        r.DestinationPrefix.Prefix.si_family = AF_INET;
-        inet_pton(AF_INET, epIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
-        r.DestinationPrefix.PrefixLength = 32;
-        r.NextHop.si_family = AF_INET;
-        r.NextHop.Ipv4.sin_addr.S_un.S_addr = gwIpv4;
+        const MIB_IPFORWARD_ROW2 r = endpointRoute(epIp, luidVal, gwIpv4);
         DeleteIpForwardEntry2(&r);
     }
     appCfg.setValue("TunBackup/dirty", !dnsRestored); // try again on the next start
@@ -827,28 +845,13 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
     const QString dns2 = ipv4Re.match(prof.secondaryIp.trimmed()).hasMatch() ? prof.secondaryIp.trimmed() : "1.0.0.1";
 
     // Pin /32 host route for Cloudflare MASQUE endpoint via physical gateway BEFORE TUN routes come up
-    MIB_IPFORWARD_ROW2 epRoute{};
-    InitializeIpForwardEntry(&epRoute);
-    epRoute.InterfaceLuid = phys.luid;
-    epRoute.DestinationPrefix.Prefix.si_family = AF_INET;
-    inet_pton(AF_INET, endpointIp.toLatin1().constData(), &epRoute.DestinationPrefix.Prefix.Ipv4.sin_addr);
-    epRoute.DestinationPrefix.PrefixLength = 32;
-    epRoute.NextHop.si_family = AF_INET;
-    epRoute.NextHop.Ipv4.sin_addr = phys.gatewayIpv4;
-    epRoute.Metric = 1;
-    epRoute.Protocol = MIB_IPPROTO_NETMGMT;
+    const MIB_IPFORWARD_ROW2 epRoute = endpointRoute(endpointIp, m_savedPhysLuidValue, m_savedPhysNextHopIpv4);
     DeleteIpForwardEntry2(&epRoute);
     CreateIpForwardEntry2(&epRoute);
 
     m_adapterDnsBackup = AdapterDns::snapshot(m_savedPhysGuidStr, dns1 + "," + dns2);
 
-    appCfg.setValue("TunBackup/dirty", true);
-    AdapterDns::saveBackup(appCfg, m_adapterDnsBackup);
-    appCfg.setValue("TunBackup/endpointIp", m_savedEndpointIp);
-    appCfg.setValue("TunBackup/physLuid", m_savedPhysLuidValue);
-    appCfg.setValue("TunBackup/physGw", m_savedPhysNextHopIpv4);
-    appCfg.sync();
-
+    saveTunBackup();
     m_tunRoutesApplied = true;
 
     if (m_usqueProc) {
@@ -934,7 +937,7 @@ void DnsEngine::launchNativeTunProcess(const QString &exePath, const QString &co
     });
 
     QTimer::singleShot(35000, this, [this, session]() {
-        if (session != m_sessionCounter || m_connected || !m_connecting) return;
+        if (session != m_sessionCounter || m_connected || !m_connecting || isLinkDown()) return;
         disconnectTunnel();
         setStatus(trMsg("Zaman aşımı: Tam Sistem WinTun tüneli kurulamadı.",
                         "Connection timed out: Full-System WinTun tunnel could not connect."));
@@ -1063,14 +1066,7 @@ void DnsEngine::teardownNativeTunRoutesAndDns() {
     const bool dnsRestored = restoreAdapterDns(m_adapterDnsBackup);
 
     if (!m_savedEndpointIp.isEmpty() && m_savedPhysLuidValue != 0) {
-        MIB_IPFORWARD_ROW2 r{};
-        InitializeIpForwardEntry(&r);
-        r.InterfaceLuid.Value = m_savedPhysLuidValue;
-        r.DestinationPrefix.Prefix.si_family = AF_INET;
-        inet_pton(AF_INET, m_savedEndpointIp.toLatin1().constData(), &r.DestinationPrefix.Prefix.Ipv4.sin_addr);
-        r.DestinationPrefix.PrefixLength = 32;
-        r.NextHop.si_family = AF_INET;
-        r.NextHop.Ipv4.sin_addr.S_un.S_addr = m_savedPhysNextHopIpv4;
+        const MIB_IPFORWARD_ROW2 r = endpointRoute(m_savedEndpointIp, m_savedPhysLuidValue, m_savedPhysNextHopIpv4);
         DeleteIpForwardEntry2(&r);
     }
 
@@ -1079,6 +1075,82 @@ void DnsEngine::teardownNativeTunRoutesAndDns() {
     appCfg.sync();
     flushWindowsDnsCacheFast();
 #endif
+}
+
+// Must be on disk before anything is changed, so that the next start can clean up after a crash
+void DnsEngine::saveTunBackup() {
+    QSettings appCfg("YuYuDev", "YuYuDNS");
+    appCfg.setValue("TunBackup/dirty", true);
+    AdapterDns::saveBackup(appCfg, m_adapterDnsBackup);
+    appCfg.setValue("TunBackup/endpointIp", m_savedEndpointIp);
+    appCfg.setValue("TunBackup/physLuid", m_savedPhysLuidValue);
+    appCfg.setValue("TunBackup/physGw", m_savedPhysNextHopIpv4);
+    appCfg.sync();
+}
+
+// The user may join another network while the full-system tunnel is up. The tunnel's own traffic then has to go out
+// there, and that network needs our DNS servers too. Changes nothing when everything is in place already.
+void DnsEngine::followPhysicalNetwork() {
+#ifdef _WIN32
+    PhysicalRouteInfo phys{};
+    if (!m_tunRoutesApplied || !findBestPhysicalDefaultRoute(phys)) return;
+
+    const QString guid = QUuid(phys.guid).toString(QUuid::WithBraces);
+    if (guid != m_savedPhysGuidStr) {
+        if (!restoreAdapterDns(m_adapterDnsBackup)) {
+            disconnectTunnel();
+            setStatus(trMsg("Ağ değişti ve önceki ağın DNS ayarları geri yüklenemedi.",
+                            "The network changed and the DNS settings of the previous one could not be restored."));
+            return;
+        }
+        m_adapterDnsBackup = AdapterDns::snapshot(guid, m_adapterDnsBackup.applied);
+        m_savedPhysGuidStr = guid;
+    }
+
+    const MIB_IPFORWARD_ROW2 previous = endpointRoute(m_savedEndpointIp, m_savedPhysLuidValue, m_savedPhysNextHopIpv4);
+    m_savedPhysLuidValue = phys.luid.Value;
+    m_savedPhysNextHopIpv4 = phys.gatewayIpv4.S_un.S_addr;
+    saveTunBackup();
+
+    // Windows drops the route together with the network, even if the next one has the same gateway address
+    MIB_IPFORWARD_ROW2 route = endpointRoute(m_savedEndpointIp, m_savedPhysLuidValue, m_savedPhysNextHopIpv4);
+    if (GetIpForwardEntry2(&route) != NO_ERROR) {
+        DeleteIpForwardEntry2(&previous);
+        route = endpointRoute(m_savedEndpointIp, m_savedPhysLuidValue, m_savedPhysNextHopIpv4);
+        CreateIpForwardEntry2(&route);
+    }
+
+    const bool tunnelIsUp = m_verifying || m_connected || isLinkDown(); // before that our servers would be unprotected
+    if (tunnelIsUp && !AdapterDns::isApplied(m_adapterDnsBackup)) {
+        setDnsForGuid(phys.guid, m_adapterDnsBackup.applied);
+        flushWindowsDnsCacheFast();
+    }
+#endif
+}
+
+void DnsEngine::watchNetworkChanges() {
+    m_networkChangeTimer = new QTimer(this); // one change of network changes many routes
+    m_networkChangeTimer->setSingleShot(true);
+    m_networkChangeTimer->setInterval(500);
+    connect(m_networkChangeTimer, &QTimer::timeout, this, [this]() {
+        if (m_connected || isLinkDown()) refreshPing();
+    });
+#ifdef _WIN32
+    const auto onRouteChange = [](void *self, MIB_IPFORWARD_ROW2 *row, MIB_NOTIFICATION_TYPE) {
+        if (!row || row->DestinationPrefix.PrefixLength != 0) return; // only a default route tells of another network
+        auto *engine = static_cast<DnsEngine *>(self);
+        QMetaObject::invokeMethod(engine, [engine]() { engine->m_networkChangeTimer->start(); }, Qt::QueuedConnection);
+    };
+    NotifyRouteChange2(AF_INET, onRouteChange, this, FALSE, &m_networkChangeHandle);
+#endif
+}
+
+void DnsEngine::stopWatchingNetworkChanges() {
+#ifdef _WIN32
+    if (m_networkChangeHandle) CancelMibChangeNotify2(m_networkChangeHandle); // waits for a running callback
+    m_networkChangeHandle = nullptr;
+#endif
+    m_networkChangeTimer->stop();
 }
 
 void DnsEngine::verifyTunDirect(int session, int attempt) {
@@ -1244,7 +1316,7 @@ void DnsEngine::launchUsqueProcess(const QString &exePath, const QString &config
     });
 
     QTimer::singleShot(35000, this, [this, session]() {
-        if (session != m_sessionCounter || m_connected || !m_connecting) return;
+        if (session != m_sessionCounter || m_connected || !m_connecting || isLinkDown()) return;
         disconnectTunnel();
         setStatus(trMsg("Zaman aşımı: Cloudflare MASQUE sunucusuna ulaşılamadı.",
                         "Connection timed out: Could not reach Cloudflare MASQUE server."));
@@ -1398,15 +1470,43 @@ void DnsEngine::refreshPing() {
     });
     timeout->start(6000);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, timer]() {
-        const qint64 ms = timer.elapsed();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, timer, session = m_sessionCounter]() {
+        const int ms = qMax(1, static_cast<int>(timer.elapsed()));
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() == QNetworkReply::NoError && (code == 204 || code == 200)) {
-            m_currentLatencyMs = qMax(1, static_cast<int>(ms));
-            emit tunnelDetailsChanged();
-        }
         reply->deleteLater();
+        handleProbeResult(session, reply->error() == QNetworkReply::NoError && (code == 204 || code == 200), ms);
     });
+}
+
+void DnsEngine::handleProbeResult(int session, bool answered, int latencyMs) {
+    if (session != m_sessionCounter || (!m_connected && !isLinkDown())) return; // stopped or restarted meanwhile
+
+    if (answered) {
+        m_probedSession = session;
+        m_failedProbes = 0;
+        m_keepaliveTimer->setInterval(kProbeIntervalMs);
+        m_currentLatencyMs = latencyMs;
+        if (isLinkDown()) {
+            m_connecting = false;
+            m_connected = true;
+            setStatus(m_statusBeforeLinkDown);
+            emit connectionStateChanged();
+        }
+        emit tunnelDetailsChanged();
+        return;
+    }
+
+    m_pingNam->clearConnectionCache(); // or the next check would reuse the dead connection
+    if (m_probedSession != session) return; // this network may simply block the check
+    m_keepaliveTimer->setInterval(kProbeIntervalSuspiciousMs);
+    if (++m_failedProbes < 2 || isLinkDown()) return;
+
+    m_linkDownSession = session;
+    m_connected = false;
+    m_connecting = true;
+    m_statusBeforeLinkDown = m_statusText;
+    setStatus(trMsg("Trafik geçmiyor • Yeniden bağlanıyor...", "No traffic gets through • Reconnecting..."));
+    emit connectionStateChanged();
 }
 
 void DnsEngine::applyWindowsSystemProxy(bool enable, bool socksMode) {
@@ -2428,7 +2528,7 @@ void DnsEngine::startVpnGateTunnel(int retryDepth) {
     proc->closeWriteChannel();
 
     QTimer::singleShot(28000, this, [this, session]() {
-        if (session != m_sessionCounter || m_connected || !m_connecting) return;
+        if (session != m_sessionCounter || m_connected || !m_connecting || isLinkDown()) return;
         disconnectTunnel();
         setStatus(trMsg("Zaman aşımı: Bu VPN Gate sunucusuna ulaşılamadı, başka bir sunucu seçin.",
                         "Timed out: Could not reach this VPN Gate server, try another one."));

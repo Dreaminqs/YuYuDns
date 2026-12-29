@@ -25,6 +25,9 @@ inline const QString InterfacesKey =
 // Take this before writing `applied` to the adapter.
 AdapterDnsBackup snapshot(const QString &guid, const QString &applied, const QString &interfacesKey = InterfacesKey);
 
+// Whether the network the adapter is connected to has our servers.
+bool isApplied(const AdapterDnsBackup &backup, const QString &interfacesKey = InterfacesKey);
+
 // Puts back every network that has our servers now but did not have them before. Networks where the user picked other
 // servers, or had chosen the same ones themselves, stay as they are. setConnected must write the servers of the network
 // the adapter is connected to. Returns false if something could not be written.

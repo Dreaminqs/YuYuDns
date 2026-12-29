@@ -40,6 +40,14 @@ class TestDnsEngine : public QObject {
     HKEY m_hive = nullptr;
     const wchar_t *m_hivePath = L"Software\\YuYuDNS-UnitTest";
 
+    static int pretendConnected(DnsEngine &e, const QString &status) {
+        ++e.m_sessionCounter;
+        e.m_connected = true;
+        e.m_keepaliveTimer->start();
+        e.setStatus(status);
+        return e.m_sessionCounter;
+    }
+
 private slots:
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
@@ -109,6 +117,49 @@ private slots:
         DnsEngine e;
         QCOMPARE(e.vpnGateServers().size(), 1);
         QVERIFY(!proxy.waitForNewConnection(500));
+    }
+
+    void aDeadLinkIsNotShownAsConnected() {
+        DnsEngine e;
+        const int session = pretendConnected(e, "Active");
+        e.handleProbeResult(session, true, 20);
+        e.handleProbeResult(session, false, 6000);
+        QVERIFY(e.isConnected()); // one lost answer proves nothing
+        QVERIFY(e.m_keepaliveTimer->interval() <= 5000); // but the next check must come soon
+
+        e.handleProbeResult(session, false, 6000);
+        QVERIFY(!e.isConnected());
+        QVERIFY(e.isConnecting()); // the engine keeps trying, so the tunnel stays up
+        QVERIFY(e.statusText() != "Active");
+        QVERIFY(e.m_keepaliveTimer->isActive());
+
+        e.handleProbeResult(session, true, 30);
+        QVERIFY(e.isConnected());
+        QVERIFY(!e.isConnecting());
+        QCOMPARE(e.statusText(), QString("Active"));
+        QCOMPARE(e.currentLatencyMs(), 30);
+        QCOMPARE(e.m_keepaliveTimer->interval(), 25000);
+    }
+
+    void aCheckThatNeverWorkedDoesNotCountAsADeadLink() {
+        DnsEngine e;
+        const int session = pretendConnected(e, "Active");
+        for (int i = 0; i < 5; ++i) e.handleProbeResult(session, false, 6000);
+        QVERIFY(e.isConnected());
+    }
+
+    void lateChecksDoNotReviveAStoppedTunnel() {
+        DnsEngine e;
+        const int session = pretendConnected(e, "Active");
+        e.handleProbeResult(session, true, 20);
+        e.handleProbeResult(session, false, 6000);
+        e.handleProbeResult(session, false, 6000);
+        QVERIFY(!e.isConnected());
+        e.disconnectTunnel();
+        QVERIFY(!e.isConnecting());
+        e.handleProbeResult(session, true, 20);
+        QVERIFY(!e.isConnected());
+        QVERIFY(!e.isConnecting());
     }
 
     void dpiModeHonoursTheSelectedResolversNegativeAnswer() {
